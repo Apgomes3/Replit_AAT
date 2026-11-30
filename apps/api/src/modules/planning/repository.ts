@@ -137,7 +137,7 @@ export type Resource = {
 };
 
 /** Which people to include: one team, one department's teams, or (neither) every active user. */
-export type PeopleScope = { teamId?: string; department?: string };
+export type PeopleScope = { teamId?: string; department?: string; /** Only these people (who the viewer may see). */ onlyIds?: string[] };
 
 const PERSON_NAME = `COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email)`;
 
@@ -161,6 +161,10 @@ export async function listResources(scope: PeopleScope = {}): Promise<Resource[]
     filter = `AND EXISTS (SELECT 1 FROM drafting_teams t
       WHERE t.active AND LOWER(t.department) = LOWER($1) AND (t.manager_user_id = u.id
         OR EXISTS (SELECT 1 FROM drafting_team_members m WHERE m.team_id = t.id AND m.user_id = u.id)))`;
+  }
+  if (scope.onlyIds) {
+    values.push(scope.onlyIds);
+    filter += ` AND u.id = ANY($${values.length}::uuid[])`;
   }
   return (await query(
     `SELECT u.id AS user_id, ${PERSON_NAME} AS name, u.email, u.role,
@@ -244,7 +248,7 @@ export type WorkloadRow = {
  * completed plans are left out.
  */
 export async function getWorkload(opts: PeopleScope & { userIds?: string[]; from: string; weeks: number }): Promise<WorkloadRow[]> {
-  const people = (await listResources({ teamId: opts.teamId, department: opts.department }))
+  const people = (await listResources({ teamId: opts.teamId, department: opts.department, onlyIds: opts.onlyIds }))
     .filter(p => !opts.userIds || opts.userIds.includes(p.user_id));
   if (!people.length) return [];
   const to = addDays(opts.from, opts.weeks * 7 - 1);

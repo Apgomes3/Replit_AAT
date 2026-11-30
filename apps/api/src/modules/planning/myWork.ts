@@ -20,6 +20,8 @@ export type PersonalTask = {
   /** Takes the whole working day on each day it covers. */
   all_day: boolean;
   initiative: ProjectRef; enquiry: ProjectRef; design_book: ProjectRef;
+  /** Who added it, when that was someone else (their manager). */
+  set_by: string | null; created_by: string | null;
 };
 export type Commitment = {
   id: string; title: string; kind: 'meeting' | 'role' | 'other'; weekdays: number[] | null; hours_per_day: number | null;
@@ -28,6 +30,7 @@ export type Commitment = {
   start_time: string | null;
   /** Takes the whole working day on its weekdays. */
   all_day: boolean;
+  set_by: string | null; created_by: string | null;
 };
 export type MyWork = {
   from: string; calendar_name: string; capacity_pct: number; weeks: WorkloadWeek[];
@@ -45,13 +48,15 @@ const PERSONAL_SELECT = `
     t.planned_hours::float8 AS planned_hours, t.completed_at, ${PROJECT} AS project, to_char(t.start_time, 'HH24:MI') AS start_time, t.all_day,
     CASE WHEN ini.id IS NULL THEN NULL ELSE json_build_object('id', ini.id, 'code', ini.code, 'name', ini.title) END AS initiative,
     CASE WHEN enq.id IS NULL THEN NULL ELSE json_build_object('id', enq.id, 'code', enq.enquiry_number, 'name', enq.title) END AS enquiry,
-    CASE WHEN dbk.id IS NULL THEN NULL ELSE json_build_object('id', dbk.id, 'code', dbk.book_code, 'name', dbk.book_title) END AS design_book
+    CASE WHEN dbk.id IS NULL THEN NULL ELSE json_build_object('id', dbk.id, 'code', dbk.book_code, 'name', dbk.book_title) END AS design_book,
+    CASE WHEN t.created_by IS DISTINCT FROM t.user_id THEN (SELECT COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.first_name, s.last_name)), ''), s.email) FROM users s WHERE s.id = t.created_by) END AS set_by, t.created_by
   FROM planning_personal_tasks t LEFT JOIN projects pr ON pr.id = t.project_id LEFT JOIN initiatives ini ON ini.id = t.initiative_id
   LEFT JOIN enquiries enq ON enq.id = t.enquiry_id LEFT JOIN design_books dbk ON dbk.id = t.design_book_id`;
 
 const COMMITMENT_SELECT = `
   SELECT c.id, c.title, c.kind, c.weekdays, c.hours_per_day::float8 AS hours_per_day, c.capacity_pct,
-    ${D('c.start_date')} AS start_date, ${D('c.end_date')} AS end_date, ${PROJECT} AS project, to_char(c.start_time, 'HH24:MI') AS start_time, c.all_day
+    ${D('c.start_date')} AS start_date, ${D('c.end_date')} AS end_date, ${PROJECT} AS project, to_char(c.start_time, 'HH24:MI') AS start_time, c.all_day,
+    CASE WHEN c.created_by IS DISTINCT FROM c.user_id THEN (SELECT COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.first_name, s.last_name)), ''), s.email) FROM users s WHERE s.id = c.created_by) END AS set_by, c.created_by
   FROM planning_commitments c LEFT JOIN projects pr ON pr.id = c.project_id`;
 
 export async function getMyWork(userId: string, from: string, weeks: number): Promise<MyWork> {

@@ -18,6 +18,7 @@ describe.skipIf(!process.env.DATABASE_URL)('team workload (PostgreSQL)', () => {
   beforeAll(async () => {
     await addUser('boss');
     await addUser('direct', ids.boss);
+    await addUser('deep', ids.direct);
     await addUser('member');
     await addUser('loner');
     await addUser('gone', ids.boss);
@@ -33,10 +34,10 @@ describe.skipIf(!process.env.DATABASE_URL)('team workload (PostgreSQL)', () => {
     await query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [Object.values(ids).filter(id => id !== ids.team)]);
   });
 
-  it('a manager sees their reports and the members of teams they lead, not themselves or blocked people', async () => {
+  it('a manager sees everyone under them at any depth and the members of teams they lead, not themselves or blocked people', async () => {
     const t = await findTeam(ids.boss);
     expect(t.basis).toBe('manager');
-    expect(t.ids.sort()).toEqual([ids.direct, ids.member].sort());
+    expect(t.ids.sort()).toEqual([ids.direct, ids.deep, ids.member].sort());
     expect(t.team_names).toEqual([`Team ${tag}`]);
   });
 
@@ -53,6 +54,8 @@ describe.skipIf(!process.env.DATABASE_URL)('team workload (PostgreSQL)', () => {
     expect(w.weeks[0].week_start).toBe('2026-11-23');
     const direct = w.people.find(p => p.user_id === ids.direct)!;
     expect(direct.weeks[0].booked).toBe(10);
+    expect(direct.manager_id).toBeNull(); // reports to the person looking
+    expect(w.people.find(p => p.user_id === ids.deep)!.manager_id).toBe(ids.direct);
     expect(w.weeks[0].booked).toBeCloseTo(w.people.reduce((s, p) => s + p.weeks[0].booked, 0), 1);
     expect(w.weeks[0].capacity).toBeGreaterThan(0);
   });

@@ -3,16 +3,17 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, UsersRound } from 'lucide-react';
+import { ArrowRight, Palmtree, UsersRound } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
 
-type Load = { capacity: number; booked: number };
+type Load = { capacity: number; booked: number; leave?: number };
 export type TeamWorkload = {
   basis: 'manager' | 'member' | 'none';
   team_names: string[];
   weeks: Array<Load & { week_start: string }>;
-  people: Array<{ user_id: string; name: string; weeks: Load[] }>;
+  /** manager_id is null for people who report to the viewer directly. */
+  people: Array<{ user_id: string; name: string; manager_id?: string | null; weeks: Load[] }>;
 };
 
 /** Booked as a share of available hours; null when nothing is available (leave, no calendar). */
@@ -28,6 +29,7 @@ const h = (n: number) => `${Math.round(n)} h`;
 export default function TeamWorkloadCard() {
   const user = useAuthStore(s => s.user);
   const [week, setWeek] = useState(0);
+  const [everyone, setEveryone] = useState(false);
   const { data } = useQuery({
     queryKey: ['my-work', 'team-workload'],
     queryFn: () => api.get('/my-work/team-workload?weeks=4').then(r => r.data as TeamWorkload),
@@ -35,13 +37,17 @@ export default function TeamWorkloadCard() {
   });
   if (!data?.people?.length || !data.weeks?.length) return null;
   const canOpenResources = user?.role === 'admin' || (user?.moduleAccess?.resources ?? 'hidden') !== 'hidden';
-  const title = data.basis === 'manager' ? 'Your team' : 'Your teams';
+  const title = data.basis === 'manager' ? 'My team' : 'Your teams';
   const sub = data.team_names.length ? data.team_names.join(', ') : 'People who report to you';
-  const people = [...data.people]
+  // Managers with people further down choose between their direct reports and everyone under them.
+  const deep = data.basis === 'manager' && data.people.some(p => p.manager_id);
+  const shown = deep && !everyone ? data.people.filter(p => !p.manager_id) : data.people;
+  const people = [...shown]
     .map(p => ({ ...p, load: p.weeks[week], pct: loadPct(p.weeks[week]) }))
     .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || a.name.localeCompare(b.name));
   const over = people.filter(p => (p.pct ?? 0) > 100).length;
   const free = people.filter(p => p.pct !== null && p.pct < 50).length;
+  const away = people.filter(p => (p.load.leave ?? 0) > 0).length;
 
   return <section aria-label="Team workload" className="mb-8 bg-white rounded-2xl border border-stone-200/70 shadow-sm p-4">
     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -68,12 +74,21 @@ export default function TeamWorkloadCard() {
     <p className="mt-3 text-[11px] text-stone-500">
       {over ? <span className="text-rose-700 font-semibold">{over} over-booked</span> : 'Nobody over-booked'}
       {free ? ` · ${free} under half booked` : ''}
+      {away ? ` · ${away} away some of the week` : ''}
+      {deep && <span role="group" aria-label="Who to show" className="ml-2 inline-flex rounded-md border border-stone-200 overflow-hidden align-middle">
+        {([[false, 'Direct reports'], [true, `Everyone (${data.people.length})`]] as const).map(([v, label]) =>
+          <button key={label} type="button" aria-pressed={everyone === v} onClick={() => setEveryone(v)}
+            className={`px-2 py-0.5 font-semibold ${everyone === v ? 'bg-blue-600 text-white' : 'bg-white text-stone-600 hover:bg-stone-50'}`}>{label}</button>)}
+      </span>}
     </p>
     <ul aria-label="Load per person" className="mt-2 grid gap-x-6 gap-y-1.5 sm:grid-cols-2 max-h-[9.5rem] overflow-y-auto overscroll-contain pr-1">
       {people.map(p => {
         const t = tone(p.pct);
         return <li key={p.user_id} className="flex items-center gap-2 text-xs">
           <Link to={`/people/${p.user_id}`} className="w-36 truncate text-stone-700 hover:text-blue-700">{p.name}</Link>
+          {(p.load.leave ?? 0) > 0
+            ? <Palmtree className="w-3 h-3 text-amber-600 shrink-0" aria-label={`Away ${Math.round(p.load.leave!)} h`}><title>{`Away ${Math.round(p.load.leave!)} h`}</title></Palmtree>
+            : <span className="w-3 shrink-0" />}
           <div className="flex-1 h-1.5 rounded-full bg-stone-100 overflow-hidden" title={`${h(p.load.booked)} of ${h(p.load.capacity)}`}>
             <div className={`h-full ${t.bar}`} style={{ width: `${Math.min(p.pct ?? 0, 100)}%` }} />
           </div>

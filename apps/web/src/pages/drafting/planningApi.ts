@@ -76,6 +76,8 @@ export type PersonTeam = { id: string; name: string; department: string; is_mana
 export type Resource = {
   user_id: string; name: string; email: string; role: string; calendar_id: string | null; calendar_name: string;
   capacity_pct: number; notes: string | null; team_names: string[]; teams: PersonTeam[]; week_hours: number[];
+  /** The viewer can change this person's calendar, capacity and leave, and add work for them. */
+  can_manage?: boolean;
 };
 export type Leave = { id: string; user_id: string; start_date: string; end_date: string; hours_per_day: number | null; reason: string | null };
 /** What books the hours: a plan task, the person's own task, or a standing commitment. */
@@ -87,7 +89,10 @@ export type WorkloadDay = { date: string; capacity: number; booked: number; leav
 export type WorkloadWeek = { week_start: string; capacity: number; booked: number; leave: number; tasks: WorkloadTask[]; days?: WorkloadDay[] };
 export type WorkloadRow = {
   user_id: string; name: string; calendar_name: string; capacity_pct: number; teams: PersonTeam[]; weeks: WorkloadWeek[];
+  can_manage?: boolean;
 };
+/** 'company': the viewer sees everyone; 'mine': themselves and the people under them. */
+export type PeopleView = 'company' | 'mine';
 
 const keys = {
   calendars: ['planning', 'calendars'] as const,
@@ -106,7 +111,7 @@ export const useCalendarDays = (id: string | undefined) => useQuery({
 
 export const useResources = (filter: PeopleFilter = {}) => useQuery({
   queryKey: keys.resources(filter),
-  queryFn: () => api.get('/planning/resources', { params: filterParams(filter) }).then(r => r.data.data as Resource[]),
+  queryFn: () => api.get('/planning/resources', { params: filterParams(filter) }).then(r => r.data as { view: PeopleView; data: Resource[] }),
 });
 
 export const useLeave = (from?: string) => useQuery({
@@ -118,7 +123,7 @@ export const useWorkload = (filter: PeopleFilter, from: string, weeks: number, e
   queryKey: keys.workload(filter, from, weeks),
   enabled,
   queryFn: () => api.get('/planning/workload', { params: { ...filterParams(filter), from, weeks } })
-    .then(r => r.data as { from: string; weeks: number; data: WorkloadRow[] }),
+    .then(r => r.data as { from: string; weeks: number; view: PeopleView; data: WorkloadRow[] }),
 });
 
 /** Any change here can change working days, capacity and the boards, so refresh all planning data and boards. */

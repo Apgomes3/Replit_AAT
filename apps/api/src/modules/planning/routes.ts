@@ -11,6 +11,8 @@ import * as repo from './repository';
 import * as teams from '../drafting/repository';
 import { validateTeamInput } from '../drafting/validation';
 import { findDepartment } from '../people/departments';
+import { canManagePerson, canSeePerson, peopleInView, peopleManaged, PeopleView } from '../people/visibility';
+import { query } from '../../db';
 import { addDays } from './calendar';
 import {
   isIsoDate, isUuid, validateCalendarInput, validateDaysInput, validateLeaveInput, validateResourceInput,
@@ -21,14 +23,33 @@ router.use(authenticate, requireAnyModuleAccess('drafting', 'resources'));
 const manage = requireAnyModuleManage('drafting', 'resources');
 const manageCompany = requireModuleManage('resources');
 
-/** team_id / department query filters shared by people and workload. */
-function peopleScope(req: Request): { scope?: repo.PeopleScope; error?: string } {
+/**
+ * team_id / department query filters shared by people and workload, limited to the people the
+ * viewer may see (themselves and everyone under them, unless they see the whole company).
+ */
+function peopleScope(req: Request, view: PeopleView): { scope?: repo.PeopleScope; error?: string } {
   const teamId = typeof req.query.team_id === 'string' && req.query.team_id ? req.query.team_id : undefined;
   const department = typeof req.query.department === 'string' && req.query.department.trim() ? req.query.department.trim() : undefined;
   if (teamId && !isUuid(teamId)) return { error: 'team_id must be a valid id.' };
   if (department && department.length > 100) return { error: 'department is too long.' };
-  return { scope: { teamId, department } };
+  return { scope: { teamId, department, onlyIds: view.company ? undefined : view.ids } };
 }
+
+const viewOf = (req: AuthRequest) => peopleInView(req.user!);
+const viewName = (view: PeopleView) => (view.company ? 'company' : 'mine');
+
+/**
+ * Whose calendar, capacity and leave someone may change: their own and their people's (everyone
+ * under them), or anyone's for admins and Resources managers.
+ */
+const canChangePerson = (req: AuthRequest, userId: string) => canManagePerson(req.user!, userId);
+
+/** Marks each row with whether the viewer can change that person's planning and add work for them. */
+async function withCanManage<T extends { user_id: string }>(req: AuthRequest, rows: T[]): Promise<Array<T & { can_manage: boolean }>> {
+  const managed = await peopleManaged(req.user!);
+  return rows.map(r => ({ ...r, can_manage: managed === 'all' || managed.includes(r.user_id) }));
+}
+const NOT_YOURS = 'You can change only your own planning and that of the people who report to you.';
 
 const fail = (res: Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } });
 const pid = (req: Request) => String(req.params.id);
@@ -112,11 +133,12 @@ router.delete('/calendars/:id/days', manage, async (req: AuthRequest, res, next)
 
 // ---------- people and leave ----------
 
-router.get('/resources', async (req, res, next) => {
+router.get('/resources', async (req: AuthRequest, res, next) => {
   try {
-    const { scope, error } = peopleScope(req);
+    const view = await viewOf(req);
+    const { scope, error } = peopleScope(req, view);
     if (error) return fail(res, 400, 'VALIDATION', error);
-    res.json({ data: await repo.listResources(scope) });
+    res.json({ view: viewName(view), data: await withCanManage(req, await repo.listResources(scope)) });
   } catch (e) { next(e); }
 });
 
@@ -125,18 +147,25 @@ router.patch('/resources/:id', manage, async (req: AuthRequest, res, next) => {
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid user id.');
     const { value, error } = validateResourceInput(req.body);
     if (error) return fail(res, 400, 'VALIDATION', error);
+    if (!(await canChangePerson(req, pid(req)))) return fail(res, 403, 'FORBIDDEN', NOT_YOURS);
     await repo.saveResource(pid(req), value!, req.user!.id);
     await logAudit(req.user!.id, 'planning_resource', pid(req), 'UPDATE', value!);
     res.json({ ok: true });
   } catch (e) { handleDbError(e, res, next); }
 });
 
-router.get('/leave', async (req, res, next) => {
+/** Leave of the people in view. Other people's reasons are left out ("away") unless the viewer manages Resources. */
+router.get('/leave', async (req: AuthRequest, res, next) => {
   try {
     const userId = typeof req.query.user_id === 'string' ? req.query.user_id : undefined;
     if (userId && !isUuid(userId)) return fail(res, 400, 'VALIDATION', 'user_id must be a valid id.');
     const from = typeof req.query.from === 'string' && isIsoDate(req.query.from) ? req.query.from : undefined;
-    res.json({ data: await repo.listLeave({ userIds: userId ? [userId] : undefined, from }) });
+    const view = await viewOf(req);
+    if (userId && !canSeePerson(view, userId)) return res.json({ data: [] });
+    const ids = userId ? [userId] : view.company ? undefined : view.ids;
+    const leave = (await repo.listLeave({ userIds: ids, from }))
+      .map(l => (view.leaveReasons || l.user_id === req.user!.id ? l : { ...l, reason: null }));
+    res.json({ data: leave });
   } catch (e) { next(e); }
 });
 
@@ -145,6 +174,7 @@ router.post('/resources/:id/leave', manage, async (req: AuthRequest, res, next) 
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid user id.');
     const { value, error } = validateLeaveInput(req.body);
     if (error) return fail(res, 400, 'VALIDATION', error);
+    if (!(await canChangePerson(req, pid(req)))) return fail(res, 403, 'FORBIDDEN', NOT_YOURS);
     const leave = await repo.createLeave(pid(req), value!, req.user!.id);
     await logAudit(req.user!.id, 'planning_leave', leave.id, 'CREATE', { user_id: pid(req), ...value! });
     res.status(201).json(leave);
@@ -154,6 +184,9 @@ router.post('/resources/:id/leave', manage, async (req: AuthRequest, res, next) 
 router.delete('/leave/:id', manage, async (req: AuthRequest, res, next) => {
   try {
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid id.');
+    const owner = (await query(`SELECT user_id FROM planning_leave WHERE id = $1`, [pid(req)])).rows[0]?.user_id;
+    if (!owner) return fail(res, 404, 'NOT_FOUND', 'Leave not found.');
+    if (!(await canChangePerson(req, owner))) return fail(res, 403, 'FORBIDDEN', NOT_YOURS);
     if (!(await repo.deleteLeave(pid(req)))) return fail(res, 404, 'NOT_FOUND', 'Leave not found.');
     await logAudit(req.user!.id, 'planning_leave', pid(req), 'DELETE', {});
     res.json({ ok: true });
@@ -162,9 +195,10 @@ router.delete('/leave/:id', manage, async (req: AuthRequest, res, next) => {
 
 // ---------- workload ----------
 
-router.get('/workload', async (req, res, next) => {
+router.get('/workload', async (req: AuthRequest, res, next) => {
   try {
-    const { scope, error } = peopleScope(req);
+    const view = await viewOf(req);
+    const { scope, error } = peopleScope(req, view);
     if (error) return fail(res, 400, 'VALIDATION', error);
     const weeks = req.query.weeks ? Number(req.query.weeks) : 8;
     if (!Number.isInteger(weeks) || weeks < 1 || weeks > 26) return fail(res, 400, 'VALIDATION', 'weeks must be from 1 to 26.');
@@ -172,7 +206,7 @@ router.get('/workload', async (req, res, next) => {
     if (!isIsoDate(from)) return fail(res, 400, 'VALIDATION', 'from must be a date (YYYY-MM-DD).');
     const dow = (new Date(`${from}T00:00:00Z`).getUTCDay() + 6) % 7;
     from = addDays(from, -dow); // weeks start on Monday
-    res.json({ from, weeks, data: await repo.getWorkload({ ...scope, from, weeks }) });
+    res.json({ from, weeks, view: viewName(view), data: await withCanManage(req, await repo.getWorkload({ ...scope, from, weeks })) });
   } catch (e) { next(e); }
 });
 

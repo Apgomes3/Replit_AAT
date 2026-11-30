@@ -1,12 +1,16 @@
 // Home page: a short summary of how loaded the signed-in person's team is, week by week.
-// "Your team" is the people who report to you plus the members of teams you manage; if there are
-// none, the other members of the teams you belong to. Only hours are shown, never task titles.
+// "Your team" is everyone under you in the reporting lines (any depth) plus the members of teams you
+// manage; if there are none, the other members of the teams you belong to. Only hours are shown,
+// never task titles; leave shows as hours away, never its reason.
 import { query } from '../../db';
 import { getWorkload } from './repository';
+import { peopleBelow } from '../people/visibility';
 
 export type TeamWorkloadPerson = {
   user_id: string; name: string;
-  weeks: Array<{ capacity: number; booked: number }>;
+  weeks: Array<{ capacity: number; booked: number; leave: number }>;
+  /** Their line manager, when that is not the person looking (for people further down). */
+  manager_id: string | null;
 };
 export type TeamWorkload = {
   basis: 'manager' | 'member' | 'none';
@@ -19,12 +23,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** The people in the person's team, and whether they lead it or belong to it. */
 export async function findTeam(userId: string): Promise<{ basis: TeamWorkload['basis']; ids: string[]; team_names: string[] }> {
-  const led = (await query(
-    `SELECT u.id FROM users u WHERE u.reports_to_user_id = $1 AND u.is_active IS NOT FALSE
-     UNION
-     SELECT m.user_id FROM drafting_teams t JOIN drafting_team_members m ON m.team_id = t.id JOIN users u ON u.id = m.user_id
-     WHERE t.manager_user_id = $1 AND t.active AND u.is_active IS NOT FALSE AND m.user_id <> $1`, [userId],
-  )).rows.map(r => r.id as string);
+  const led = await peopleBelow(userId);
   const ledTeams = (await query(`SELECT name FROM drafting_teams WHERE manager_user_id = $1 AND active ORDER BY LOWER(name)`, [userId])).rows.map(r => r.name);
   if (led.length) return { basis: 'manager', ids: led, team_names: ledTeams };
 
@@ -44,9 +43,12 @@ export async function getTeamWorkload(userId: string, from: string, weeks: numbe
   const team = await findTeam(userId);
   if (!team.ids.length) return { basis: team.basis, team_names: team.team_names, weeks: [], people: [] };
   const rows = await getWorkload({ userIds: team.ids, from, weeks });
+  const managers = new Map((await query(`SELECT id, reports_to_user_id FROM users WHERE id = ANY($1::uuid[])`, [team.ids])).rows
+    .map(r => [r.id as string, r.reports_to_user_id as string | null]));
   const people = rows.map(r => ({
     user_id: r.user_id, name: r.name,
-    weeks: r.weeks.map(w => ({ capacity: round1(w.capacity), booked: round1(w.booked) })),
+    manager_id: managers.get(r.user_id) === userId ? null : managers.get(r.user_id) ?? null,
+    weeks: r.weeks.map(w => ({ capacity: round1(w.capacity), booked: round1(w.booked), leave: round1(w.leave) })),
   }));
   const totals = (rows[0]?.weeks ?? []).map((w, i) => ({
     week_start: w.week_start,

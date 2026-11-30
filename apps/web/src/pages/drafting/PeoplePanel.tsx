@@ -16,7 +16,8 @@ export default function PeoplePanel() {
   const people = useResources(parsePeopleFilter(filter));
   const calendars = useCalendars();
   const leave = useLeave(todayIso());
-  const canManage = useCanManagePlanning();
+  const canManagePlanning = useCanManagePlanning();
+  const rows = people.data?.data ?? [];
   const save = useSaveResource();
   const defaultCal = calendars.data?.find(c => c.is_default);
 
@@ -29,6 +30,7 @@ export default function PeoplePanel() {
     <div className="flex flex-wrap items-center gap-3 mb-4">
       <PeopleFilterSelect value={filter} onChange={setFilter} />
       <p className="text-sm text-stone-500">Each person works on a calendar (hours per day and holidays). Capacity below 100% is for part-time work. Leave is taken out of their available hours.</p>
+      {people.data?.view === 'mine' && <p className="text-xs font-semibold text-blue-700 bg-blue-50 rounded-md px-2 py-1">Showing you and the people who report to you</p>}
     </div>
 
     <div className="bg-white rounded-xl border border-stone-200 overflow-x-auto shadow-sm">
@@ -37,7 +39,7 @@ export default function PeoplePanel() {
           <th key={h} className="text-left px-4 py-2 text-xs font-semibold text-stone-500 uppercase tracking-wide">{h}</th>)}</tr></thead>
         <tbody>
           {people.isLoading && <tr><td colSpan={6} className="p-4"><div className="h-8 skeleton rounded" /></td></tr>}
-          {(people.data ?? []).map(p => <tr key={p.user_id} className="border-b border-stone-100 last:border-0 align-top">
+          {rows.map(p => { const canManage = canManagePlanning && p.can_manage !== false; return <tr key={p.user_id} className="border-b border-stone-100 last:border-0 align-top">
             <td className="px-4 py-2.5"><div className="font-semibold">{p.name}</div><div className="text-xs text-stone-400">{p.role}</div></td>
             <td className="px-4 py-2.5 text-xs text-stone-600">{p.team_names.join(', ') || '—'}</td>
             <td className="px-4 py-2.5">{canManage
@@ -54,7 +56,7 @@ export default function PeoplePanel() {
               : `${p.capacity_pct}%`}</td>
             <td className="px-4 py-2.5 tabular-nums text-stone-600">{Math.round(weekTotal(p.week_hours) * p.capacity_pct) / 100} h</td>
             <td className="px-4 py-2.5"><LeaveCell person={p} leave={(leave.data ?? []).filter(l => l.user_id === p.user_id)} canManage={canManage} /></td>
-          </tr>)}
+          </tr>; })}
         </tbody>
       </table>
     </div>
@@ -81,7 +83,7 @@ function LeaveCell({ person, leave, canManage }: { person: Resource; leave: Leav
   return <div className="space-y-1.5">
     {leave.map(l => <div key={l.id} className="inline-flex items-center gap-1.5 mr-1.5 rounded-md bg-amber-50 text-amber-900 px-2 py-0.5 text-xs">
       <Palmtree className="w-3 h-3" />
-      {fmt(l.start_date)}{l.end_date !== l.start_date ? ` – ${fmt(l.end_date)}` : ''}{l.hours_per_day ? ` (${l.hours_per_day} h/day)` : ''}{l.reason ? ` · ${l.reason}` : ''}
+      {fmt(l.start_date)}{l.end_date !== l.start_date ? ` – ${fmt(l.end_date)}` : ''}{l.hours_per_day ? ` (${l.hours_per_day} h/day)` : ''}{l.reason ? ` · ${l.reason}` : ' · Away'}
       {canManage && <button aria-label="Remove leave" onClick={() => remove.mutateAsync(l.id).catch(err => toast.error(apiErrorMessage(err, 'Could not remove')))} className="hover:text-rose-700"><X className="w-3 h-3" /></button>}
     </div>)}
     {canManage && (form

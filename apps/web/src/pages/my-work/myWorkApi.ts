@@ -20,6 +20,8 @@ export type PersonalTask = {
   start_time?: string | null;
   /** Takes the whole working day on each day it covers. */
   all_day?: boolean;
+  /** Who added it, when that was their manager rather than themselves. */
+  set_by?: string | null;
 };
 export type CommitmentKind = 'meeting' | 'role' | 'other';
 export type Commitment = {
@@ -29,6 +31,7 @@ export type Commitment = {
   start_time?: string | null;
   /** Takes the whole working day on its weekdays. */
   all_day?: boolean;
+  set_by?: string | null;
 };
 export type MyWork = {
   from: string; calendar_name: string; capacity_pct: number; weeks: WorkloadWeek[];
@@ -132,6 +135,8 @@ export type WorkItem = {
   start_time?: string | null;
   /** Own tasks only: takes the whole working day on each day it covers. */
   all_day?: boolean;
+  /** Own tasks only: the manager who added it. */
+  set_by?: string | null;
 };
 
 export const toWorkItems = (w: Partial<Pick<MyWork, 'plan_tasks' | 'tasks'>>): WorkItem[] => [
@@ -143,7 +148,7 @@ export const toWorkItems = (w: Partial<Pick<MyWork, 'plan_tasks' | 'tasks'>>): W
   ...(w.tasks ?? []).map(t => ({
     key: `task:${t.id}`, kind: 'task' as const, id: t.id, title: t.title, status: t.status, progress_pct: t.progress_pct,
     start_date: t.start_date, due_date: t.due_date, is_milestone: false, project: t.project, initiative: t.initiative ?? null, enquiry: t.enquiry ?? null, design_book: t.design_book ?? null, plan: null,
-    planned_hours: t.planned_hours, notes: t.notes, start_time: t.start_time ?? null, all_day: !!t.all_day,
+    planned_hours: t.planned_hours, notes: t.notes, start_time: t.start_time ?? null, all_day: !!t.all_day, set_by: t.set_by ?? null,
   })),
 ];
 

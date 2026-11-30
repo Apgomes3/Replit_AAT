@@ -5,6 +5,7 @@ import { groupRowsByTeam, usePlanningScope, useScopedTeams, useWorkload, Workloa
 import PeopleFilterSelect, { parsePeopleFilter } from './PeopleFilterSelect';
 import { addDays, todayIso } from './taskTiming';
 import { useAuthStore } from '../../store/authStore';
+import AddWorkForPerson from './AddWorkForPerson';
 
 const WEEKS = 8;
 
@@ -63,6 +64,7 @@ export default function WorkloadPanel() {
       <PeopleFilterSelect value={value} onChange={v => { setPicked(v); setOpen(null); }} />
       {team ? <span className="text-sm text-stone-500">Manager: {team.manager?.name ?? '—'} · {rows.length} people</span>
         : workload.data && <span className="text-sm text-stone-500">{rows.length} people</span>}
+      {workload.data?.view === 'mine' && <span className="text-xs font-semibold text-blue-700 bg-blue-50 rounded-md px-2 py-1">Showing you and the people who report to you</span>}
       <div className="ml-auto flex items-center gap-1">
         <button aria-label="Earlier weeks" onClick={() => setFrom(addDays(from, -7))} className="p-2 rounded-lg border border-stone-200 bg-white"><ChevronLeft className="w-4 h-4" /></button>
         <button onClick={() => setFrom(mondayOf(todayIso()))} className="px-3 py-2 rounded-lg border border-stone-200 bg-white text-xs font-bold">This week</button>
@@ -128,6 +130,7 @@ export default function WorkloadPanel() {
             <span className="w-14 text-right tabular-nums font-bold">{t.hours} h</span>
           </li>)}</ul>
         : <p className="mt-3 text-sm text-stone-500">No tasks booked this week.</p>}
+      {openRow.can_manage && openRow.user_id !== userId && <AddWorkForPerson key={`${openRow.user_id}-${openWeek.week_start}`} userId={openRow.user_id} name={openRow.name} weekStart={openWeek.week_start} />}
     </div>}
   </div>;
 }

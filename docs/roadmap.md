@@ -29,16 +29,21 @@ Items marked **You** need a decision or data from the business before (or while)
   and give `064-XXX NZ Underwater UV` and `001-XXX Pond Fishing Pool` their real numbers (open the project › Edit ›
   Project Code; codes already issued from the old number, such as BOM release numbers, keep it).
 
-## Step 2 — who sees what (next build)
+## Step 2 — who sees what (built 26 Nov 2026)
 
-Uses "reports to" from step 1.
+Uses "reports to" from step 1. The rule lives in `apps/api/src/modules/people/visibility.ts`.
 
 - Everyone sees their own work. A manager sees the people who report to them (directly and further down) and the
-  members of teams they manage. Chosen roles (admin, Resources view) see the whole company.
-- Workload, People and My Work for others follow the same rule; leave shows as "away" without the reason.
-- Managers can add tasks and commitments for their people from Resources (today only for yourself).
-- "My team" view on Home for managers: their people's week at a glance.
-
+  members of teams they manage. Admins and roles that can open Resources see the whole company.
+- Workload and People (Drafting and Resources) follow that rule. Other people's leave shows as "Away" without the
+  reason; only the person, admins and Resources managers see reasons.
+- Calendar, capacity and leave can be changed for yourself and the people under you (admins and Resources
+  managers: anyone). Seeing the company (Resources view) does not mean changing it.
+- Managers add a one-off task or a weekly commitment for one of their people from the workload (click a week).
+  It shows in that person's My Work as "From <manager>" and books their hours.
+- "My team" on Home: everyone under the manager, with direct reports or everyone, and who is away.
+- **You:** today the `manager`, `hq_manager` and `pmo` roles have Resources view, so they see the whole company;
+  the narrower rule applies to the `user` role. Change Resources to Hidden for a role in Admin › Roles to narrow it.
 ## Step 3 — calendar sync (per user)
 
 Yes, per user: each person connects their own calendar once, and only they can disconnect it.

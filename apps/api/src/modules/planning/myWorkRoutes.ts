@@ -1,11 +1,15 @@
-// HTTP layer for My Work (/api/v1/my-work). Open to every signed-in user, for their own work only:
-// their own tasks and commitments, and progress on plan tasks they are assigned to.
+// HTTP layer for My Work (/api/v1/my-work). Open to every signed-in user, for their own work:
+// their own tasks and commitments, and progress on plan tasks they are assigned to. A manager can
+// also add tasks and commitments for the people under them (body user_id), and change or remove
+// the ones they added.
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate, AuthRequest, getModuleAccessLevel } from '../../middleware/auth';
 import type { ModuleAccessKey } from '../../lib/moduleAccess';
 import { logAudit } from '../../db/audit';
+import { query } from '../../db';
 import * as repo from './myWork';
 import { getTeamWorkload } from './teamWorkload';
+import { canManagePerson } from '../people/visibility';
 import { updateTask } from '../drafting/repository';
 import { addDays } from './calendar';
 import { isIsoDate, isUuid, TASK_LINKS, validateCommitmentInput, validatePersonalTaskInput, WORK_STATUSES, WorkStatus } from './validation';
@@ -74,13 +78,37 @@ router.get('/linked-tasks', async (req: AuthRequest, res, next) => {
   } catch (e) { next(e); }
 });
 
+// ---------- whose work: mine, or a person under me ----------
+
+const NOT_YOURS = 'You can add work only for yourself and the people who report to you.';
+
+/** The person the new task or commitment is for: body user_id, when that person is under the manager (admins: anyone). */
+async function forWhom(req: AuthRequest): Promise<{ userId?: string; error?: string }> {
+  const target = req.body?.user_id;
+  if (target === undefined || target === null || target === me(req)) return { userId: me(req) };
+  if (!isUuid(target)) return { error: 'user_id must be a valid id.' };
+  const active = (await query(`SELECT 1 FROM users WHERE id = $1 AND is_active IS NOT FALSE`, [target])).rows.length > 0;
+  return active && (await canManagePerson(req.user!, target)) ? { userId: target } : { error: NOT_YOURS };
+}
+
+/** Whether the signed-in person may change this item: it is theirs, or they added it for someone still under them. */
+async function mayChange(req: AuthRequest, item: { user_id: string; created_by: string | null } | null): Promise<boolean> {
+  if (!item) return false;
+  if (item.user_id === me(req)) return true;
+  if (item.created_by !== me(req)) return false;
+  return canManagePerson(req.user!, item.user_id);
+}
+
 // ---------- own tasks ----------
 
 router.post('/tasks', async (req: AuthRequest, res, next) => {
   try {
     const { value, error } = validatePersonalTaskInput(req.body, { creating: true });
     if (error) return fail(res, 400, 'VALIDATION', error);
-    const task = await repo.createPersonalTask(me(req), value!, me(req));
+    const who = await forWhom(req);
+    if (who.error) return fail(res, who.error === NOT_YOURS ? 403 : 400, who.error === NOT_YOURS ? 'FORBIDDEN' : 'VALIDATION', who.error);
+    const task = await repo.createPersonalTask(who.userId!, value!, me(req));
+    if (who.userId !== me(req)) await logAudit(me(req), 'planning_personal_task', task.id, 'CREATE', { for_user_id: who.userId, title: task.title });
     res.status(201).json(task);
   } catch (e) { handleDbError(e, res, next); }
 });
@@ -91,7 +119,7 @@ router.patch('/tasks/:id', async (req: AuthRequest, res, next) => {
     const { value, error } = validatePersonalTaskInput(req.body, { creating: false });
     if (error) return fail(res, 400, 'VALIDATION', error);
     const current = await repo.getPersonalTask(pid(req));
-    if (!current || current.user_id !== me(req)) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
+    if (!(await mayChange(req, current))) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
     res.json(await repo.updatePersonalTask(pid(req), value!));
   } catch (e) { handleDbError(e, res, next); }
 });
@@ -100,7 +128,7 @@ router.delete('/tasks/:id', async (req: AuthRequest, res, next) => {
   try {
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid id.');
     const current = await repo.getPersonalTask(pid(req));
-    if (!current || current.user_id !== me(req)) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
+    if (!(await mayChange(req, current))) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
     await repo.deletePersonalTask(pid(req));
     res.json({ ok: true });
   } catch (e) { next(e); }
@@ -136,7 +164,11 @@ router.post('/commitments', async (req: AuthRequest, res, next) => {
   try {
     const { value, error } = validateCommitmentInput(req.body);
     if (error) return fail(res, 400, 'VALIDATION', error);
-    res.status(201).json(await repo.saveCommitment(me(req), value!, me(req)));
+    const who = await forWhom(req);
+    if (who.error) return fail(res, who.error === NOT_YOURS ? 403 : 400, who.error === NOT_YOURS ? 'FORBIDDEN' : 'VALIDATION', who.error);
+    const saved = await repo.saveCommitment(who.userId!, value!, me(req));
+    if (who.userId !== me(req)) await logAudit(me(req), 'planning_commitment', saved!.id, 'CREATE', { for_user_id: who.userId, title: saved!.title });
+    res.status(201).json(saved);
   } catch (e) { handleDbError(e, res, next); }
 });
 
@@ -146,8 +178,8 @@ router.put('/commitments/:id', async (req: AuthRequest, res, next) => {
     const { value, error } = validateCommitmentInput(req.body);
     if (error) return fail(res, 400, 'VALIDATION', error);
     const current = await repo.getCommitment(pid(req));
-    if (!current || current.user_id !== me(req)) return fail(res, 404, 'NOT_FOUND', 'Commitment not found.');
-    res.json(await repo.saveCommitment(me(req), value!, me(req), pid(req)));
+    if (!(await mayChange(req, current))) return fail(res, 404, 'NOT_FOUND', 'Commitment not found.');
+    res.json(await repo.saveCommitment(current!.user_id, value!, me(req), pid(req)));
   } catch (e) { handleDbError(e, res, next); }
 });
 
@@ -155,7 +187,7 @@ router.delete('/commitments/:id', async (req: AuthRequest, res, next) => {
   try {
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid id.');
     const current = await repo.getCommitment(pid(req));
-    if (!current || current.user_id !== me(req)) return fail(res, 404, 'NOT_FOUND', 'Commitment not found.');
+    if (!(await mayChange(req, current))) return fail(res, 404, 'NOT_FOUND', 'Commitment not found.');
     await repo.deleteCommitment(pid(req));
     res.json({ ok: true });
   } catch (e) { next(e); }

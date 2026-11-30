@@ -205,7 +205,7 @@ function WorkRow({ item, today }: { item: WorkItem; today: string }) {
         {item.is_milestone && <Diamond className="inline w-3 h-3 mr-1 -mt-0.5 text-blue-600" aria-label="Milestone" />}{item.title}
       </div>
       <div className="text-[11px] text-stone-500 truncate">
-        {item.plan ? <Link to={`/drafting/plans/${item.plan.id}`} className="hover:text-blue-600">{item.plan.code}</Link> : <span>Own task</span>}
+        {item.plan ? <Link to={`/drafting/plans/${item.plan.id}`} className="hover:text-blue-600">{item.plan.code}</Link> : item.set_by ? <span className="text-blue-700 font-semibold">From {item.set_by}</span> : <span>Own task</span>}
         {item.project && <> · <Link to={`/projects/${item.project.id}`} className="hover:text-blue-600"><span className="font-mono">{item.project.code}</span> {item.project.name}</Link></>}
         {item.initiative && <> · <Link to={`/initiatives/${item.initiative.id}`} className="hover:text-blue-600"><span className="font-mono">{item.initiative.code}</span> {item.initiative.name}</Link></>}
         {item.enquiry && <> · <Link to={`/enquiries/${item.enquiry.id}`} className="hover:text-blue-600"><span className="font-mono">{item.enquiry.code}</span> {item.enquiry.name}</Link></>}
@@ -288,7 +288,7 @@ function Commitments({ list }: { list: Commitment[] }) {
           <CalendarClock className="w-4 h-4 mt-0.5 text-stone-400 shrink-0" />
           <div className="flex-1 min-w-0">
             <div className="text-sm font-medium text-stone-800 truncate">{c.title}</div>
-            <div className="text-[11px] text-stone-500">{describeCommitment(c)} · {c.end_date ? `until ${fmt(c.end_date)}` : 'ongoing'}{c.project ? ` · ${c.project.code}` : ''}</div>
+            <div className="text-[11px] text-stone-500">{describeCommitment(c)} · {c.end_date ? `until ${fmt(c.end_date)}` : 'ongoing'}{c.project ? ` · ${c.project.code}` : ''}{c.set_by && <span className="text-blue-700 font-semibold"> · From {c.set_by}</span>}</div>
           </div>
           <div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
             <button aria-label={`Edit ${c.title}`} onClick={() => setForm(c)} className="p-1 text-stone-400 hover:text-blue-600"><Pencil className="w-3.5 h-3.5" /></button>
