@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, Diamond, Inbox, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -6,10 +6,11 @@ import { apiErrorMessage } from '../drafting/draftingApi';
 import { addDays, todayIso } from '../drafting/taskTiming';
 import type { WorkloadWeek } from '../drafting/planningApi';
 import {
-  BUCKET_LABELS, Commitment, CommitmentKind, CommitmentPayload, describeCommitment, groupWork, toWorkItems, useDeleteCommitment,
+  assignedOutItems, BUCKET_LABELS, Commitment, CommitmentKind, CommitmentPayload, describeCommitment, groupWork, toWorkItems, useAssignees, useDeleteCommitment,
   useDeletePersonalTask, useLinkOptions, useMyProjects, useMyWork, useSaveCommitment, useSavePersonalTask, useUpdatePlanTask, WEEKDAY_SHORT,
   WorkItem,
 } from './myWorkApi';
+import { useAuthStore } from '../../store/authStore';
 import GoogleCalendarCard from './GoogleCalendarCard';
 import { MonthCalendar, WeekCalendar } from './MyWorkCalendar';
 import WorkForPicker from './WorkForPicker';
@@ -29,6 +30,7 @@ export default function MyWorkPlanner() {
   const work = useMyWork(from);
   const items = useMemo(() => work.data ? toWorkItems(work.data) : [], [work.data]);
   const groups = useMemo(() => groupWork(items, today), [items, today]);
+  const given = useMemo(() => work.data ? groupWork(assignedOutItems(work.data), today).flatMap(g => g.items) : [], [work.data, today]);
   const [showDone, setShowDone] = useState(false);
   const [view, setViewState] = useState<View>(savedView);
   const [month, setMonth] = useState(today);
@@ -86,6 +88,12 @@ export default function MyWorkPlanner() {
                 {!collapsed && <ul>{g.items.map(i => <WorkRow key={i.key} item={i} today={today} />)}</ul>}
               </div>;
             })}
+        {given.length > 0 && <div className="border-t border-stone-100">
+          <div className="px-5 pt-3 pb-1.5 text-[11px] font-bold uppercase tracking-[.12em] text-stone-500">
+            Given to others <span className="font-semibold text-stone-400">{given.length}</span>
+          </div>
+          <ul aria-label="Tasks given to others">{given.map(i => <WorkRow key={i.key} item={i} today={today} />)}</ul>
+        </div>}
       </div>
       <div className="space-y-5 self-start">
         <Commitments list={work.data?.commitments ?? []} />
@@ -140,9 +148,52 @@ const workForBody = (v: string) => {
   };
 };
 
+/**
+ * Who a task is for: me or someone I manage. Type a name and the matches pop up; Enter takes the
+ * first. Hidden when there is no one else to choose. value '' = me.
+ */
+function AssigneeSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const people = useAssignees();
+  const list = people.data ?? [];
+  const [text, setText] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  if (list.length < 2) return null;
+  const chosen = list.find(p => (p.is_me ? '' : p.id) === value);
+  const label = !chosen || chosen.is_me ? 'Me' : chosen.name;
+  const words = (text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = list.filter(p => words.every(w => (p.is_me ? `me ${p.name}` : p.name).toLowerCase().includes(w))).slice(0, 8);
+  const pick = (p: typeof list[number]) => { onChange(p.is_me ? '' : p.id); setText(null); };
+
+  return <div className="relative">
+    <input role="combobox" aria-label="Assign to" aria-expanded={text !== null} aria-controls={listId} title="Who the task is for"
+      value={text ?? label} placeholder="Type a name…"
+      onFocus={e => { setText(''); setActive(0); e.target.select(); }}
+      onChange={e => { setText(e.target.value); setActive(0); }}
+      onBlur={() => setText(null)}
+      onKeyDown={e => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); setActive(i => Math.min(i + 1, matches.length - 1)); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(i => Math.max(i - 1, 0)); }
+        else if (e.key === 'Enter' && text !== null) { e.preventDefault(); if (matches[active]) pick(matches[active]); (e.target as HTMLInputElement).blur(); }
+        else if (e.key === 'Escape') { setText(null); (e.target as HTMLInputElement).blur(); }
+      }}
+      className={`${input} w-40 ${value ? 'text-violet-700 font-semibold' : ''}`} />
+    {text !== null && <ul id={listId} role="listbox" className="absolute z-20 mt-1 w-56 max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg py-1">
+      {matches.map((p, i) => <li key={p.id} role="option" aria-selected={i === active}
+        // mousedown, not click: picking happens before the input loses focus and closes the list.
+        onMouseDown={e => { e.preventDefault(); pick(p); }} onMouseEnter={() => setActive(i)}
+        className={`px-3 py-1.5 text-sm cursor-pointer ${i === active ? 'bg-blue-50 text-blue-800' : 'text-stone-700'}`}>
+        {p.is_me ? <><span className="font-semibold">Me</span> <span className="text-stone-400">({p.name})</span></> : p.name}
+      </li>)}
+      {!matches.length && <li className="px-3 py-1.5 text-xs text-stone-400">No one you manage matches.</li>}
+    </ul>}
+  </div>;
+}
+
 function QuickAdd() {
   const save = useSavePersonalTask();
-  const [f, setF] = useState({ title: '', work_for: '', start_date: '', due_date: '', planned_hours: '', start_time: '', all_day: false });
+  const people = useAssignees();
+  const [f, setF] = useState({ title: '', work_for: '', start_date: '', due_date: '', planned_hours: '', start_time: '', all_day: false, user_id: '' });
   const [more, setMore] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -152,8 +203,10 @@ function QuickAdd() {
       await save.mutateAsync({ body: {
         title: f.title.trim(), ...workForBody(f.work_for), start_date: f.start_date || null, due_date: f.due_date || null,
         planned_hours: !f.all_day && f.planned_hours ? Number(f.planned_hours) : null, start_time: !f.all_day && f.start_time ? f.start_time : null, all_day: f.all_day,
+        ...(f.user_id ? { user_id: f.user_id } : {}),
       } });
-      setF({ title: '', work_for: f.work_for, start_date: '', due_date: '', planned_hours: '', start_time: '', all_day: false });
+      if (f.user_id) toast.success(`Given to ${people.data?.find(p => p.id === f.user_id)?.name ?? 'them'}`);
+      setF({ title: '', work_for: f.work_for, start_date: '', due_date: '', planned_hours: '', start_time: '', all_day: false, user_id: '' });
     } catch (err) { toast.error(apiErrorMessage(err, 'Could not add the task')); }
   };
   return <form onSubmit={submit} className="p-4 flex flex-wrap items-center gap-2">
@@ -161,6 +214,7 @@ function QuickAdd() {
     <input aria-label="New task" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Add a task… (Enter to save)"
       className="flex-1 min-w-[200px] text-sm px-2 py-1.5 rounded-lg focus:outline-none focus:bg-stone-50" />
     <WorkForPicker value={f.work_for} onChange={v => setF({ ...f, work_for: v })} />
+    <AssigneeSelect value={f.user_id} onChange={v => setF({ ...f, user_id: v })} />
     <input aria-label="Due date" type="date" value={f.due_date} onChange={e => setF({ ...f, due_date: e.target.value })} className={input} />
     <button type="button" onClick={() => setMore(v => !v)} className="text-xs font-semibold text-stone-500 hover:text-blue-600">{more ? 'Less' : 'More'}</button>
     <button disabled={save.isPending || !f.title.trim()} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-50">Add</button>
@@ -205,7 +259,8 @@ function WorkRow({ item, today }: { item: WorkItem; today: string }) {
         {item.is_milestone && <Diamond className="inline w-3 h-3 mr-1 -mt-0.5 text-blue-600" aria-label="Milestone" />}{item.title}
       </div>
       <div className="text-[11px] text-stone-500 truncate">
-        {item.plan ? <Link to={`/drafting/plans/${item.plan.id}`} className="hover:text-blue-600">{item.plan.code}</Link> : item.set_by ? <span className="text-blue-700 font-semibold">From {item.set_by}</span> : <span>Own task</span>}
+        {item.plan ? <Link to={`/drafting/plans/${item.plan.id}`} className="hover:text-blue-600">{item.plan.code}</Link>
+          : item.assignee ? <span className="text-violet-700 font-semibold">For {item.assignee.name}</span> : item.set_by ? <span className="text-blue-700 font-semibold">From {item.set_by}</span> : <span>Own task</span>}
         {item.project && <> · <Link to={`/projects/${item.project.id}`} className="hover:text-blue-600"><span className="font-mono">{item.project.code}</span> {item.project.name}</Link></>}
         {item.initiative && <> · <Link to={`/initiatives/${item.initiative.id}`} className="hover:text-blue-600"><span className="font-mono">{item.initiative.code}</span> {item.initiative.name}</Link></>}
         {item.enquiry && <> · <Link to={`/enquiries/${item.enquiry.id}`} className="hover:text-blue-600"><span className="font-mono">{item.enquiry.code}</span> {item.enquiry.name}</Link></>}
@@ -234,26 +289,34 @@ function WorkRow({ item, today }: { item: WorkItem; today: string }) {
 
 function EditOwnTask({ item, onClose }: { item: WorkItem; onClose: () => void }) {
   const save = useSavePersonalTask();
+  const people = useAssignees();
+  const myId = useAuthStore(s => s.user?.id);
+  const owner = item.assignee?.id ?? '';
   const [f, setF] = useState({
     title: item.title, notes: item.notes ?? '', work_for: workForValue(item), start_date: item.start_date ?? '',
     due_date: item.due_date ?? '', planned_hours: item.planned_hours ? String(item.planned_hours) : '', start_time: item.start_time ?? '', all_day: !!item.all_day,
+    user_id: owner,
   });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!f.title.trim()) return toast.error('Title is required');
     if (f.start_date && f.due_date && f.due_date < f.start_date) return toast.error('The due date cannot be before the start date');
+    const moved = f.user_id !== owner;
     try {
       await save.mutateAsync({ id: item.id, body: {
         title: f.title.trim(), notes: f.notes.trim() || null, ...workForBody(f.work_for), start_date: f.start_date || null,
         due_date: f.due_date || null, planned_hours: !f.all_day && f.planned_hours ? Number(f.planned_hours) : null,
         start_time: !f.all_day && f.start_time ? f.start_time : null, all_day: f.all_day,
+        ...(moved && (f.user_id || myId) ? { user_id: f.user_id || myId } : {}),
       } });
+      if (moved) toast.success(f.user_id ? `Given to ${people.data?.find(p => p.id === f.user_id)?.name ?? 'them'}` : 'Back on your list');
       onClose();
     } catch (err) { toast.error(apiErrorMessage(err, 'Could not save the task')); }
   };
   return <form onSubmit={submit} className="flex flex-wrap items-center gap-2 py-1">
     <input aria-label="Title" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} className={`${input} flex-1 min-w-[200px]`} />
     <WorkForPicker value={f.work_for} onChange={v => setF({ ...f, work_for: v })} />
+    <AssigneeSelect value={f.user_id} onChange={v => setF({ ...f, user_id: v })} />
     <input aria-label="Start date" type="date" value={f.start_date} onChange={e => setF({ ...f, start_date: e.target.value })} className={input} />
     <input aria-label="Due date" type="date" value={f.due_date} onChange={e => setF({ ...f, due_date: e.target.value })} className={input} />
     <label className="text-xs text-stone-500 flex items-center gap-1"><input aria-label="All day" type="checkbox" checked={f.all_day} onChange={e => setF({ ...f, all_day: e.target.checked })} /> All day</label>

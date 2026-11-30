@@ -36,9 +36,13 @@ export type Commitment = {
 export type MyWork = {
   from: string; calendar_name: string; capacity_pct: number; weeks: WorkloadWeek[];
   plan_tasks: MyPlanTask[]; tasks: PersonalTask[]; commitments: Commitment[];
+  /** Tasks I gave to someone else. */
+  assigned_out?: Array<PersonalTask & { assignee_id: string; assignee_name: string }>;
 };
 
 export type PersonalTaskPayload = Partial<{
+  /** Whose task it is: the signed-in person (default) or someone they manage. */
+  user_id: string;
   title: string; notes: string | null; project_id: string | null; initiative_id: string | null; enquiry_id: string | null;
   design_book_id: string | null; status: WorkStatus; progress_pct: number;
   start_date: string | null; due_date: string | null; planned_hours: number | null; start_time: string | null; all_day: boolean;
@@ -66,6 +70,13 @@ export const useMyInitiatives = () => useQuery({
   queryFn: () => api.get('/initiatives').then(r => (r.data.data as Array<{ id: string; code: string; title: string; stage: string }>)
     .filter(i => ['approved', 'in_progress', 'on_hold'].includes(i.stage)).map(i => ({ id: i.id, code: i.code, name: i.title }))),
   retry: false,
+});
+
+export type Assignee = { id: string; name: string; is_me: boolean };
+/** Who I can give a task to: me first, then the people I manage. */
+export const useAssignees = () => useQuery({
+  queryKey: [...KEY, 'assignees'], staleTime: 60_000, retry: false,
+  queryFn: () => api.get('/my-work/assignees').then(r => r.data.data as Assignee[]),
 });
 
 type LinkOption = { id: string; code: string; name: string };
@@ -137,7 +148,13 @@ export type WorkItem = {
   all_day?: boolean;
   /** Own tasks only: the manager who added it. */
   set_by?: string | null;
+  /** Tasks I gave to someone else: who has it now. */
+  assignee?: { id: string; name: string } | null;
 };
+
+/** Tasks I gave to other people, as planner rows. */
+export const assignedOutItems = (w: Partial<Pick<MyWork, 'assigned_out'>>): WorkItem[] => toWorkItems({ tasks: w.assigned_out ?? [] })
+  .map((item, i) => ({ ...item, key: `out:${item.id}`, set_by: null, assignee: { id: w.assigned_out![i].assignee_id, name: w.assigned_out![i].assignee_name } }));
 
 export const toWorkItems = (w: Partial<Pick<MyWork, 'plan_tasks' | 'tasks'>>): WorkItem[] => [
   ...(w.plan_tasks ?? []).map(t => ({

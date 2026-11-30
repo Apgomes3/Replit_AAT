@@ -35,6 +35,8 @@ export type Commitment = {
 export type MyWork = {
   from: string; calendar_name: string; capacity_pct: number; weeks: WorkloadWeek[];
   plan_tasks: MyPlanTask[]; tasks: PersonalTask[]; commitments: Commitment[];
+  /** Tasks they added for someone else (open, or done in the last week). */
+  assigned_out: Array<PersonalTask & { assignee_id: string; assignee_name: string }>;
 };
 
 const PROJECT = `CASE WHEN pr.id IS NULL THEN NULL ELSE json_build_object('id', pr.id, 'code', pr.project_code, 'name', pr.project_name) END`;
@@ -81,9 +83,16 @@ export async function getMyWork(userId: string, from: string, weeks: number): Pr
     `${COMMITMENT_SELECT} WHERE c.user_id = $1 AND (c.end_date IS NULL OR c.end_date >= CURRENT_DATE)
      ORDER BY c.kind, c.title`, [userId],
   )).rows;
+  // Tasks this person gave to someone else, so they can follow and change them.
+  const assignedOut = (await query(
+    `${PERSONAL_SELECT.replace('SELECT t.id,', `SELECT t.user_id AS assignee_id,
+       (SELECT COALESCE(NULLIF(TRIM(CONCAT_WS(' ', a.first_name, a.last_name)), ''), a.email) FROM users a WHERE a.id = t.user_id) AS assignee_name, t.id,`)}
+     WHERE t.created_by = $1 AND t.user_id <> $1 AND ${RECENTLY_DONE}
+     ORDER BY COALESCE(t.due_date, t.start_date) NULLS LAST, t.created_at`, [userId],
+  )).rows;
   return {
     from, calendar_name: row?.calendar_name ?? '', capacity_pct: row?.capacity_pct ?? 100, weeks: row?.weeks ?? [],
-    plan_tasks: planTasks, tasks, commitments,
+    plan_tasks: planTasks, tasks, commitments, assigned_out: assignedOut,
   };
 }
 
@@ -165,6 +174,24 @@ export async function updatePersonalTask(id: string, input: PersonalTaskInput): 
     values,
   );
   return r.rows[0] ? getPersonalTask(id) : null;
+}
+
+/** Gives the task to someone else; whoever moves it becomes the person it is from. */
+export async function reassignPersonalTask(id: string, userId: string, actorId: string): Promise<void> {
+  await query(`UPDATE planning_personal_tasks SET user_id = $2, created_by = $3, updated_at = NOW() WHERE id = $1`, [id, userId, actorId]);
+}
+
+export type Assignee = { id: string; name: string; is_me: boolean };
+
+/** The signed-in person, then the people they manage ('all' = every active user), by name. */
+export async function listAssignees(userId: string, managed: 'all' | string[]): Promise<Assignee[]> {
+  const rows = (await query(
+    `SELECT u.id, COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email) AS name, u.id = $1 AS is_me
+     FROM users u
+     WHERE u.id = $1 OR (u.is_active IS NOT FALSE AND ($2::uuid[] IS NULL OR u.id = ANY($2::uuid[])))
+     ORDER BY (u.id = $1) DESC, 2`, [userId, managed === 'all' ? null : managed],
+  )).rows;
+  return rows;
 }
 
 export async function deletePersonalTask(id: string): Promise<boolean> {

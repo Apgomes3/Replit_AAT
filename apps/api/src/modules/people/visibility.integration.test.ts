@@ -122,4 +122,29 @@ describe.skipIf(!process.env.DATABASE_URL)('who sees whose work (PostgreSQL)', (
     expect(meeting.body.set_by).toBe('Vis boss');
     expect((await call('boss', 'DELETE', `/my-work/commitments/${meeting.body.id}`)).status).toBe(200);
   });
+
+  it('lists who a task can be given to, and moves a task to one of my people and back', async () => {
+    const people = (await call('boss', 'GET', '/my-work/assignees')).body.data;
+    expect(people[0]).toMatchObject({ id: ids.boss, is_me: true });
+    expect(people.map((p: any) => p.id)).toEqual(expect.arrayContaining([ids.mid, ids.deep, ids.member]));
+    expect(people.map((p: any) => p.id)).not.toContain(ids.other);
+    expect((await call('deep', 'GET', '/my-work/assignees')).body.data).toHaveLength(1);
+
+    const mine = await call('boss', 'POST', '/my-work/tasks', { title: 'Pass it on' });
+    const moved = await call('boss', 'PATCH', `/my-work/tasks/${mine.body.id}`, { user_id: ids.deep, planned_hours: 3 });
+    expect(moved.status).toBe(200);
+    expect(moved.body).toMatchObject({ set_by: 'Vis boss', planned_hours: 3 });
+    expect((await call('deep', 'GET', '/my-work')).body.tasks.map((t: any) => t.id)).toContain(mine.body.id);
+    const boss = (await call('boss', 'GET', '/my-work')).body;
+    expect(boss.tasks.map((t: any) => t.id)).not.toContain(mine.body.id);
+    expect(boss.assigned_out.find((t: any) => t.id === mine.body.id)).toMatchObject({ assignee_id: ids.deep, assignee_name: 'Vis deep' });
+
+    expect((await call('boss', 'PATCH', `/my-work/tasks/${mine.body.id}`, { user_id: ids.other })).status).toBe(403);
+    expect((await call('other', 'PATCH', `/my-work/tasks/${mine.body.id}`, { user_id: ids.other })).status).toBe(404);
+    // The person cannot pass it up the line, but the manager can take it back.
+    expect((await call('deep', 'PATCH', `/my-work/tasks/${mine.body.id}`, { user_id: ids.boss })).status).toBe(403);
+    const back = await call('boss', 'PATCH', `/my-work/tasks/${mine.body.id}`, { user_id: ids.boss });
+    expect(back.body.set_by).toBeNull();
+    expect((await call('boss', 'DELETE', `/my-work/tasks/${mine.body.id}`)).status).toBe(200);
+  });
 });

@@ -9,7 +9,7 @@ import { logAudit } from '../../db/audit';
 import { query } from '../../db';
 import * as repo from './myWork';
 import { getTeamWorkload } from './teamWorkload';
-import { canManagePerson } from '../people/visibility';
+import { canManagePerson, peopleManaged } from '../people/visibility';
 import { updateTask } from '../drafting/repository';
 import { addDays } from './calendar';
 import { isIsoDate, isUuid, TASK_LINKS, validateCommitmentInput, validatePersonalTaskInput, WORK_STATUSES, WorkStatus } from './validation';
@@ -99,6 +99,11 @@ async function mayChange(req: AuthRequest, item: { user_id: string; created_by: 
   return canManagePerson(req.user!, item.user_id);
 }
 
+/** Who the signed-in person can give a task to: themselves first, then everyone they manage. */
+router.get('/assignees', async (req: AuthRequest, res, next) => {
+  try { res.json({ data: await repo.listAssignees(me(req), await peopleManaged(req.user!)) }); } catch (e) { next(e); }
+});
+
 // ---------- own tasks ----------
 
 router.post('/tasks', async (req: AuthRequest, res, next) => {
@@ -116,11 +121,21 @@ router.post('/tasks', async (req: AuthRequest, res, next) => {
 router.patch('/tasks/:id', async (req: AuthRequest, res, next) => {
   try {
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid id.');
-    const { value, error } = validatePersonalTaskInput(req.body, { creating: false });
+    const { user_id: _target, ...fields } = (req.body ?? {}) as Record<string, unknown>;
+    const reassigning = req.body?.user_id !== undefined && req.body?.user_id !== null;
+    // Sending only user_id moves the task to someone else; any other fields are edited as usual.
+    const { value, error } = reassigning && !Object.keys(fields).length ? { value: {}, error: undefined }
+      : validatePersonalTaskInput(fields, { creating: false });
     if (error) return fail(res, 400, 'VALIDATION', error);
     const current = await repo.getPersonalTask(pid(req));
     if (!(await mayChange(req, current))) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
-    res.json(await repo.updatePersonalTask(pid(req), value!));
+    if (reassigning && req.body.user_id !== current!.user_id) {
+      const who = await forWhom(req);
+      if (who.error) return fail(res, who.error === NOT_YOURS ? 403 : 400, who.error === NOT_YOURS ? 'FORBIDDEN' : 'VALIDATION', who.error);
+      await repo.reassignPersonalTask(pid(req), who.userId!, me(req));
+      await logAudit(me(req), 'planning_personal_task', pid(req), 'UPDATE', { from_user_id: current!.user_id, to_user_id: who.userId });
+    }
+    res.json(Object.keys(value!).length ? await repo.updatePersonalTask(pid(req), value!) : await repo.getPersonalTask(pid(req)));
   } catch (e) { handleDbError(e, res, next); }
 });
 
