@@ -176,19 +176,46 @@ const kumar = (beta: number, Re: number) => {
 };
 export const MATS = { ti: { name: 'Titanium Gr 1', k: 21.9 }, ss316: { name: 'SS 316L', k: 16.3 }, smo: { name: '254 SMO', k: 13.5 } };
 
-export type Hyd = { v: number; Re: number; Pr: number; h: number; dPc: number; dPp: number; dP: number; vp: number };
+/* ---------- Pressure loss through the plates ----------
+ * Kakaç & Liu, "Heat Exchangers: Selection, Rating and Thermal Design" (2nd ed., 2002), §10.4, for a gasketed
+ * chevron-plate unit, per side:
+ *   channel (plate pack):  ΔPc = 4 f (L·Np / De) · Gc² / (2ρ) · (μ/μw)^-0.17
+ *     Gc = ṁ / (Ncp · b · w)  mass flux in one channel, b = plate gap, w = channel width, Ncp = channels per pass
+ *     De = 2b / φ             hydraulic diameter, φ = 1.17 surface enlargement factor
+ *     f  = Kp / Re^m          Fanning friction factor, Kumar (1984) constants for the chevron angle and Reynolds number
+ *     Re = Gc · De / μ ;  L = effective port-to-port flow length ;  Np = passes
+ *   ports (inlet + outlet headers):  ΔPp = 1.4 · Np · Gp² / (2ρ),  Gp = ṁ / (π Dp² / 4)   (Shah & Focke, 1988)
+ * The elevation term (ρ g L) is left out: in a closed loop it is recovered between the up and down legs.
+ * Nozzles, flanges and pipework outside the frame are not included. */
+export const G = 9.80665; // m/s²
+/** Pressure of 1 m water column (ρ = 1000 kg/m³), Pa: the conventional m H₂O used for pump heads. */
+export const PA_PER_M_H2O = 1000 * G;
+export type PlateDpInput = {
+  m: number; rho: number; mu: number; muw: number; // kg/s per unit, kg/m³, Pa·s bulk, Pa·s at the wall
+  n: number; passes: number;                       // channels per pass, passes
+  b: number; w: number; L: number; Dp: number;     // gap, channel width, flow length, port diameter, m
+  beta: number;                                    // chevron table: 30 hard, 45 mixed, 60 soft
+};
+export type PlateDp = { Gc: number; v: number; De: number; Re: number; f: number; visc: number; dPc: number; Gp: number; vp: number; dPp: number; dP: number };
+export function plateDp(x: PlateDpInput): PlateDp {
+  const Gc = x.m / (x.n * x.b * x.w), De = 2 * x.b / PHI;
+  const Re = Gc * De / x.mu, visc = Math.pow(x.mu / x.muw, 0.17);
+  const kc = kumar(x.beta, Re), f = kc.Kp / Math.pow(Re, kc.m);
+  const dPc = 4 * f * x.L * x.passes / De * Gc * Gc / (2 * x.rho) / visc;
+  const Gp = x.m / (Math.PI * x.Dp * x.Dp / 4);
+  const dPp = 1.4 * x.passes * Gp * Gp / (2 * x.rho);
+  return { Gc, v: Gc / x.rho, De, Re, f, visc, dPc, Gp, vp: Gp / x.rho, dPp, dP: dPc + dPp };
+}
+
+export type Hyd = { v: number; Re: number; Pr: number; h: number; f: number; dPc: number; dPp: number; dP: number; vp: number };
 function sideHyd(sd: any, n: number, p: number, g: any): Hyd {
-  const Gc = sd.m / (n * g.b * g.w), pr = sd.pr;
-  const v = Gc / pr.rho, Re = Gc * g.De / pr.mu, Pr = pr.cp * pr.mu / pr.k;
-  const visc = Math.pow(pr.mu / sd.muw, 0.17);
-  const kc = kumar(g.beta, Re);
-  const Nu = kc.Ch * Math.pow(Re, kc.n) * Math.cbrt(Pr) * visc;
-  const h = Nu * pr.k / g.De;
-  const f = kc.Kp / Math.pow(Re, kc.m);
-  const dPc = 4 * f * g.L * p / g.De * Gc * Gc / (2 * pr.rho) / visc;
-  const Gp = sd.m / (Math.PI * g.Dp * g.Dp / 4);
-  const dPp = 1.4 * p * Gp * Gp / (2 * pr.rho);
-  return { v, Re, Pr, h, dPc, dPp, dP: dPc + dPp, vp: Gp / pr.rho };
+  const pr = sd.pr;
+  const d = plateDp({ m: sd.m, rho: pr.rho, mu: pr.mu, muw: sd.muw, n, passes: p, b: g.b, w: g.w, L: g.L, Dp: g.Dp, beta: g.beta });
+  const Pr = pr.cp * pr.mu / pr.k;
+  const kc = kumar(g.beta, d.Re);
+  const Nu = kc.Ch * Math.pow(d.Re, kc.n) * Math.cbrt(Pr) * d.visc;
+  const h = Nu * pr.k / d.De;
+  return { v: d.v, Re: d.Re, Pr, h, f: d.f, dPc: d.dPc, dPp: d.dPp, dP: d.dP, vp: d.vp };
 }
 
 export type Side = {
@@ -395,6 +422,46 @@ export function statusOf(r: PheOutcome): Status {
   return res.notes.some(n => n.lvl === 'warn') ? 'warnings' : 'feasible';
 }
 export const modelName = (r: PheResult) => (r.R ? `${r.FR.fr.name}-1.0-${fmt(r.R.plates! * r.FR.fr.Ap, 1)}` : r.FR.fr.name);
+
+/** Normal design ranges for the pressure loss detail. Outside them the detail shows a warning. */
+export const DP_RANGE = {
+  totalMinKPa: 10,   // below this the flow shares out unevenly between channels
+  totalMaxKPa: 100,  // above this pumping energy is usually not worth the extra film coefficient
+  vChMin: 0.2,       // m/s, below this fouling and maldistribution build up
+  vPortMax: 5,       // m/s, common upper limit for liquid in the port holes (erosion, uneven feed)
+  portShareMax: 0.3, // port loss as a share of the total; above this the first channels take noticeably more flow
+  ReMin: 100,        // below this the Kumar friction constants are near their laminar limit
+};
+export type SideLoss = {
+  side: Side; hyd: Hyd; passes: number; channels: number;
+  dPc: number; dPp: number; dP: number; mH2O: number; portShare: number; allowable: number;
+  warnings: string[]; estimate: boolean;
+};
+/** Pressure loss through one unit on each side, with the basis and any out-of-range warnings. */
+export function pressureLoss(r: PheResult): { P: SideLoss; S: SideLoss; basis: string; geometry: string } | null {
+  const R = r.R;
+  if (!R) return null;
+  const fr = r.FR.fr, estimate = fr.src === 'est';
+  const one = (side: Side, hyd: Hyd, passes: number, channels: number): SideLoss => {
+    const w: string[] = [], dPk = hyd.dP / 1000;
+    if (hyd.dP > side.dPmax * 1.001) w.push(`Total ${fmt(dPk, 1)} kPa is above the allowable ${fmt(side.dPmax / 1000, 0)} kPa.`);
+    else if (dPk > DP_RANGE.totalMaxKPa) w.push(`Total ${fmt(dPk, 1)} kPa is above the usual ${DP_RANGE.totalMaxKPa} kPa; check the pump head is worth it.`);
+    if (dPk < DP_RANGE.totalMinKPa) w.push(`Total ${fmt(dPk, 1)} kPa is below about ${DP_RANGE.totalMinKPa} kPa, so flow may share out unevenly between channels. More passes or fewer plates raise it.`);
+    if (hyd.v < DP_RANGE.vChMin) w.push(`Channel velocity ${fmt(hyd.v, 2)} m/s is below ${DP_RANGE.vChMin} m/s.`);
+    if (hyd.v > VCH_MAX) w.push(`Channel velocity ${fmt(hyd.v, 2)} m/s is above the roughly ${VCH_MAX} m/s implied by PHEWORLD's rated flows.`);
+    if (hyd.vp > DP_RANGE.vPortMax) w.push(`Port velocity ${fmt(hyd.vp, 2)} m/s is above about ${DP_RANGE.vPortMax} m/s; use a larger connection or units in parallel.`);
+    const portShare = hyd.dPp / hyd.dP;
+    if (portShare > DP_RANGE.portShareMax) w.push(`Port loss is ${fmt(portShare * 100, 0)} % of the total, above about ${fmt(DP_RANGE.portShareMax * 100, 0)} %, so channels near the inlet take more flow than those at the far end.`);
+    if (hyd.Re < DP_RANGE.ReMin) w.push(`Reynolds number ${fmt(hyd.Re, 0)} is near laminar; the friction factor is less reliable there.`);
+    return { side, hyd, passes, channels, dPc: hyd.dPc, dPp: hyd.dPp, dP: hyd.dP, mH2O: hyd.dP / PA_PER_M_H2O, portShare, allowable: side.dPmax, warnings: w, estimate };
+  };
+  const basis = `Channels: ΔP = 4 f (L·passes / De) · ρv²/2 · (μ/μw)^-0.17, Fanning f = Kp/Re^m from Kumar (1984) for the ${BETA_NAME[R.beta]} (Kakaç & Liu, Heat Exchangers, 2002). `
+    + 'Ports: 1.4 velocity heads per pass for inlet plus outlet headers (Shah & Focke, 1988). m H₂O = kPa ÷ 9.807. '
+    + 'Elevation, nozzle and pipework losses are not included.';
+  const geometry = `${fr.name}: ${fmt(fr.b * 1000, 1)} mm gap, ${fmt(fr.w * 1000, 0)} mm channel width, ${fmt(fr.L * 1000, 0)} mm flow length (plate area ÷ 1.17 ÷ width), ${fmt(fr.Dp * 1000, 0)} mm ports. `
+    + (estimate ? 'Geometry scaled from the frame drawing, not a data sheet, so treat the pressure loss as an estimate (±30 %).' : 'Geometry back-calculated from AAT data sheets; expect ±20 % against the vendor.');
+  return { P: one(r.P, R.hp!, R.pp, R.np!), S: one(r.S, R.hs!, R.ps, R.ns!), basis, geometry };
+}
 
 /** Hot and cold temperature curves along the pack (x = 0 hot inlet end … 1), for the profile chart. */
 export function profilePoints(r: PheResult, n = 40) {

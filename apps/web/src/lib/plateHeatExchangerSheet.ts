@@ -1,7 +1,7 @@
 // The PHE selection sheet as plain data: header, numbered rows, notes and the profile curves.
 // The print view renders it as HTML; the API renders the same model to PDF when the sheet is
 // stored in the project's documents, so both always show the same content.
-import { fluidName, fmt, kPa, modelName, notePlain, PheResult, profilePoints, Side } from './plateHeatExchanger';
+import { fluidName, fmt, kPa, modelName, notePlain, PheResult, pressureLoss, profilePoints, Side } from './plateHeatExchanger';
 
 export type SheetHeader = {
   project?: string; client?: string; tag?: string; doc_no?: string; rev?: string; service?: string;
@@ -18,6 +18,7 @@ export type SheetModel = { header: SheetHeader; date: string; sections: SheetSec
 export function buildSheetModel(r: PheResult, header: SheetHeader, date = new Date()): SheetModel {
   const R = r.R!;
   const { P, S, FR, I } = r, nu = FR.nu;
+  const pl = pressureLoss(r)!;
   const role = (sd: Side) => (sd.role === 'hot' ? 'Hot side' : 'Cold side');
   let n = 0;
   const two = (desc: string, unit: string, a: string, b: string): SheetRow => ({ n: ++n, desc, unit, a, b });
@@ -28,18 +29,20 @@ export function buildSheetModel(r: PheResult, header: SheetHeader, date = new Da
         two('Fluid', '', fluidName(P.fl), fluidName(S.fl)),
         one('Heat duty per unit', 'kW', `${fmt(r.Q / 1000 / nu, 1)}${nu > 1 ? ` (total ${fmt(r.Q / 1000, 1)} kW, ${nu} units)` : ''}`),
         two('Temperature in / out', '°C', `${fmt(P.Tin, 1)} / ${fmt(P.Tout, 1)}`, `${fmt(S.Tin, 1)} / ${fmt(S.Tout, 1)}`),
-        two('Flow rate', 'm³/h', fmt(P.V * 3600 / nu, 2), fmt(S.V * 3600 / nu, 2)),
-        two('Flow rate', 'L/s', fmt(P.V * 1000 / nu, 2), fmt(S.V * 1000 / nu, 2)),
+        two('Flow rate (L/s in brackets)', 'm³/h', `${fmt(P.V * 3600 / nu, 2)} (${fmt(P.V * 1000 / nu, 2)})`, `${fmt(S.V * 3600 / nu, 2)} (${fmt(S.V * 1000 / nu, 2)})`),
         two('Density', 'kg/m³', fmt(P.pr.rho, 1), fmt(S.pr.rho, 1)),
         two('Specific heat', 'kJ/kg·K', fmt(P.pr.cp / 1000, 3), fmt(S.pr.cp / 1000, 3)),
         two('Thermal conductivity', 'W/m·K', fmt(P.pr.k, 3), fmt(S.pr.k, 3)),
         two('Viscosity', 'mPa·s', fmt(P.pr.mu * 1000, 3), fmt(S.pr.mu * 1000, 3)),
         two('Fouling resistance', 'm²K/kW', fmt(P.Rf * 1000, 3), fmt(S.Rf * 1000, 3)),
         two('Passes × channels', '', `${R.pp} × ${R.np}`, `${R.ps} × ${R.ns}`),
-        two('Channel velocity', 'm/s', fmt(R.hp!.v, 2), fmt(R.hs!.v, 2)),
-        two('Pressure drop, calculated (incl. ports)', 'kPa', kPa(R.hp!.dP), kPa(R.hs!.dP)),
-        two('Of which port loss', 'kPa', kPa(R.hp!.dPp), kPa(R.hs!.dPp)),
-        two('Pressure drop, allowable', 'kPa', fmt(I.pDp, 0), fmt(I.sDp, 0)),
+        two('Channel velocity / port velocity', 'm/s', `${fmt(pl.P.hyd.v, 2)} / ${fmt(pl.P.hyd.vp, 2)}`, `${fmt(pl.S.hyd.v, 2)} / ${fmt(pl.S.hyd.vp, 2)}`),
+        two('Pressure loss, plate channels / ports', 'kPa', `${kPa(pl.P.dPc)} / ${kPa(pl.P.dPp)}`, `${kPa(pl.S.dPc)} / ${kPa(pl.S.dPp)}`),
+        two('Pressure loss, total calculated / allowable', 'kPa', `${kPa(pl.P.dP)} / ${fmt(I.pDp, 0)}`, `${kPa(pl.S.dP)} / ${fmt(I.sDp, 0)}`),
+        two('Pressure loss, total calculated', 'm H₂O', fmt(pl.P.mH2O, 2), fmt(pl.S.mH2O, 2)),
+        // Kumar (1984) chevron friction (Kakaç & Liu 2002) + 1.4 velocity heads per pass at the ports (Shah & Focke 1988).
+        one('Pressure loss basis (plate pack, excl. pipework)', '',
+          pl.P.estimate ? 'Estimate ±30 %: Kumar (1984) + ports' : 'Kumar (1984) chevron + 1.4 port heads'),
       ],
     },
     {
@@ -69,7 +72,11 @@ export function buildSheetModel(r: PheResult, header: SheetHeader, date = new Da
     },
   ];
   const notes = [
-    ...r.notes.filter(x => x.lvl === 'bad' || x.lvl === 'warn').slice(0, 3).map(notePlain),
+    // At most three warnings, so the sheet stays on one A4 page: sizing checks first, then pressure loss.
+    ...[
+      ...r.notes.filter(x => x.lvl === 'bad' || x.lvl === 'warn').map(notePlain),
+      ...[pl.P, pl.S].flatMap(s => s.warnings.map(w => `${s.side.name} pressure loss: ${w}`)),
+    ].slice(0, 3),
     'Preliminary selection by AAT on PHEWORLD plate geometry. Final thermal rating, pressure drop and mechanical design to be confirmed by the manufacturer.',
   ];
   const chart: SheetChart = {

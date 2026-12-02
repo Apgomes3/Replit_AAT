@@ -13,8 +13,8 @@ import PageHeader from '../../components/ui/PageHeader';
 import Button from '../../components/ui/Button';
 import { useAuthStore } from '../../store/authStore';
 import {
-  applyPreset, approachHint, BETA_NAME, computePhe, connectionRows, DEFAULT_INPUTS, FRAMES, fluidName, fmt, kPa,
-  materialGuidance, modelName, PheInputs, PheResult, resolveInputs, resultSummary, Side, Source, statusOf,
+  applyPreset, approachHint, BETA_NAME, computePhe, connectionRows, DEFAULT_INPUTS, DP_RANGE, FRAMES, fluidName, fmt, kPa,
+  materialGuidance, modelName, PheInputs, PheResult, pressureLoss, resolveInputs, resultSummary, Side, Source, statusOf,
   velocityMeetsTarget, VCH_MAX,
 } from '../../lib/plateHeatExchanger';
 import { ProfileChart } from './PlateHeatExchangerChart';
@@ -501,6 +501,45 @@ function Card({ title, children, hint }: { title: string; children: ReactNode; h
   );
 }
 
+/** Pressure loss through the plate pack and ports on each side, with how it was found and any out-of-range warnings. */
+function PressureLossCard({ r }: { r: PheResult }) {
+  const pl = pressureLoss(r);
+  const nu = r.FR.nu;
+  if (!pl) return <Card title="Pressure loss"><p className="text-xs text-stone-500">No valid arrangement, so no pressure loss to show.</p></Card>;
+  const sides = [pl.P, pl.S];
+  const head = (s: typeof pl.P) => <span className={s.side.role === 'hot' ? 'text-[#c4512b]' : 'text-[#2370b3]'}>{s.side.name} ({s.side.role})</span>;
+  const rows: [string, (s: typeof pl.P) => ReactNode, ((s: typeof pl.P) => string)?][] = [
+    ['Flow per unit, m³/h', s => fmt(s.side.V * 3600 / nu, 2)],
+    ['Passes × channels per pass', s => `${s.passes} × ${s.channels}`],
+    ['Channel velocity, m/s', s => fmt(s.hyd.v, 2)],
+    ['Port velocity, m/s', s => fmt(s.hyd.vp, 2), s => (s.hyd.vp > DP_RANGE.vPortMax ? 'font-medium text-amber-700' : '')],
+    ['Reynolds number', s => fmt(s.hyd.Re, 0)],
+    ['Friction factor f (Fanning)', s => fmt(s.hyd.f, 3)],
+    ['Plate channels, kPa', s => kPa(s.dPc)],
+    ['Ports, inlet + outlet, kPa', s => `${kPa(s.dPp)} (${fmt(s.portShare * 100, 0)} %)`],
+    ['Total, kPa', s => <b>{kPa(s.dP)}</b>, s => (s.dP > s.allowable * 1.001 ? 'text-red-700' : '')],
+    ['Total, m H₂O', s => <b>{fmt(s.mH2O, 2)}</b>],
+    ['Allowable, kPa', s => fmt(s.allowable / 1000, 0)],
+  ];
+  return (
+    <Card title={`Pressure loss${nu > 1 ? `, per unit (${nu} in parallel)` : ''}`}
+      hint={pl.P.estimate ? 'Estimate: this plate\'s channel geometry is scaled from the frame drawing, not a data sheet.' : 'Calculated from the plate geometry, flow and fluid properties at the mean temperature of each side.'}>
+      <div className="overflow-x-auto"><table className={tableCls}>
+        <thead><tr><th className="text-left"></th>{sides.map(s => <th key={s.side.key} className="text-right">{head(s)}</th>)}</tr></thead>
+        <tbody>{rows.map(([l, val, cls]) => <tr key={l}><td className="text-stone-500">{l}</td>
+          {sides.map(s => <td key={s.side.key} className={`text-right tabular-nums ${cls ? cls(s) : ''}`}>{val(s)}</td>)}</tr>)}</tbody>
+      </table></div>
+      <ul className="mt-3 flex flex-col gap-1.5">
+        {sides.map(s => (s.warnings.length
+          ? s.warnings.map((w, i) => <li key={`${s.side.key}${i}`} className={`rounded border-l-[3px] px-3 py-2 text-sm text-stone-800 ${NOTE_CLS.warn}`}><b className="font-semibold">{s.side.name}:</b> {w}</li>)
+          : <li key={s.side.key} className={`rounded border-l-[3px] px-3 py-2 text-sm text-stone-800 ${NOTE_CLS.ok}`}><b className="font-semibold">{s.side.name}:</b> {kPa(s.dP)} kPa ({fmt(s.mH2O, 2)} m H₂O) is within the normal {DP_RANGE.totalMinKPa}–{DP_RANGE.totalMaxKPa} kPa range, with channel and port velocities in range.</li>))}
+      </ul>
+      <p className="mt-3 text-xs text-stone-500"><b className="font-medium text-stone-700">Basis.</b> {pl.basis}</p>
+      <p className="mt-1 text-xs text-stone-500"><b className="font-medium text-stone-700">Geometry.</b> {pl.geometry}</p>
+    </Card>
+  );
+}
+
 function Results({ r, set }: { r: PheResult; set?: (p: Partial<PheInputs>) => void }) {
   const { P, S, H, R, FR, I } = r, nu = FR.nu;
   const status = statusOf(r);
@@ -592,6 +631,8 @@ function Results({ r, set }: { r: PheResult; set?: (p: Partial<PheInputs>) => vo
         ['Rated max flow, m³/h', fmt(FR.fr.maxFlow, 1), fmt(FR.fr.maxFlow, 1), over(P.V * 3600 / nu > FR.fr.maxFlow), over(S.V * 3600 / nu > FR.fr.maxFlow)],
       ]) : <p className="text-xs text-stone-500">No valid arrangement.</p>}</Card>
     </div>
+
+    <PressureLossCard r={r} />
 
     <Card title="Connection sizes at full flow" hint={`Port velocity and inlet-plus-outlet header loss (1.4 velocity heads) if all the flow went through one unit, against your ${fmt(I.portDp, 0)} kPa port allowance. Port size does not change the velocity between the plates; it changes header loss and how evenly the plates are fed.`}>
       <div className="overflow-x-auto"><table className={tableCls}>
