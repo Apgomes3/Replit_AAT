@@ -10,7 +10,7 @@ import MetadataPanel from '../../components/ui/MetadataPanel';
 import ClientPicker from '../../components/clients/ClientPicker';
 import ClientLink from '../../components/clients/ClientLink';
 import ProjectPartiesPanel from '../../components/clients/ProjectPartiesPanel';
-import { LinkedPlans } from '../plans/MyPlansPage';
+import ProjectPlans from '../plans/ProjectPlans';
 import StatusBadge from '../../components/ui/StatusBadge';
 import EntityCode from '../../components/ui/EntityCode';
 import DataTable, { Column } from '../../components/ui/DataTable';
@@ -28,7 +28,7 @@ import { useSuggestedProjectCode } from '../../lib/useSuggestedProjectCode';
 
 const ProjectsMap = lazy(() => import('../../components/ui/ProjectsMap'));
 
-type Tab = 'systems' | 'tanks' | 'piping' | 'bom-release' | 'waterproofing' | 'theming' | 'acrylic';
+type Tab = 'systems' | 'tanks' | 'piping' | 'bom-release' | 'waterproofing' | 'theming' | 'acrylic' | 'plans';
 const DEFAULT_DOCUMENT_CLASSIFICATIONS = [
   { code: 'Design', display_name: 'Design' },
   { code: 'Commercial', display_name: 'Commercial' },
@@ -1241,11 +1241,6 @@ export default function ProjectDetail() {
 
             {!editingProject && <ProjectPartiesPanel projectId={project.id} clientId={project.client_id} clientName={project.client_name} />}
 
-            {!editingProject && <div className="mt-3">
-              <h3 className="text-sm font-semibold text-slate-700 mb-1">Plans</h3>
-              <LinkedPlans projectId={project.id} />
-            </div>}
-
             {editingProject && (
               <div className="bg-white border border-slate-200 rounded-lg p-5 mt-3">
                 <div className="text-xs text-slate-400 uppercase tracking-wide mb-4">Edit Project Details</div>
@@ -1584,6 +1579,7 @@ export default function ProjectDetail() {
               { key: 'theming', label: 'Theming' },
               { key: 'acrylic', label: 'Acrylic' },
               { key: 'bom-release', label: 'BOM Releases' },
+              { key: 'plans', label: 'Plans' },
             ] as { key: Tab; label: string }[]).filter(t => isScopeTabVisible(t.key)).map(t => (
               <button key={t.key} onClick={() => setTab(t.key)}
                 className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${tab === t.key ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
@@ -1597,6 +1593,8 @@ export default function ProjectDetail() {
               {tab === 'bom-release' && <Button size="sm" variant="primary" onClick={() => { setBomTitle(''); setBomRevision('A'); setBomNotes(''); setBomSections({ Products: true, Tank: true, Piping: true }); setShowNewBomRelease(true); }}><FileText className="w-3.5 h-3.5" />New Release</Button>}
             </div>
           </div>
+
+          {tab === 'plans' && <div className="p-4"><ProjectPlans projectId={project.id} /></div>}
 
           {tab === 'systems' && (() => {
             const sysItems: System[] = systems?.items || [];

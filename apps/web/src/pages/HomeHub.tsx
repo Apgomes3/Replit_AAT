@@ -9,6 +9,7 @@ import {
   Users, LayoutGrid, GitBranch, Layers, Wrench, Keyboard, ClipboardCheck, PencilRuler,
 } from 'lucide-react';
 import OfficeBadge from './home/OfficeBadge';
+import OverloadBadge from './home/OverloadBadge';
 import TeamWorkloadCard from './home/TeamWorkloadCard';
 import ShortcutMapModal from '../components/ui/ShortcutMapModal';
 import MyWorkPlanner from './my-work/MyWorkPlanner';
@@ -20,7 +21,7 @@ const ALL_QUICK_LINKS = [
   { label: 'Graph Explorer',  href: ROUTES.graph,               icon: 'Network'      },
   { label: 'Documents',       href: ROUTES.documents,           icon: 'FileText'     },
   { label: 'Search',          href: ROUTES.search,              icon: 'Search'       },
-  { label: 'My Work',         href: '/my-work',                  icon: 'ClipboardCheck' },
+  { label: 'Waiting on me',   href: '/my-work',                  icon: 'ClipboardCheck' },
   { label: 'Design Rules',    href: ROUTES.designRules,         icon: 'Ruler'        },
   { label: 'Purchase Orders', href: ROUTES.purchaseOrders,      icon: 'ShoppingCart' },
   { label: 'Products',        href: ROUTES.products,            icon: 'Package'      },
@@ -289,7 +290,10 @@ export default function HomeHub() {
             </button>
           </div>
           </div>
-          <OfficeBadge />
+          <div className="flex flex-wrap items-start gap-2">
+            <OverloadBadge />
+            <OfficeBadge />
+          </div>
         </div>
 
         {shortcutMapOpen && <ShortcutMapModal onClose={() => setShortcutMapOpen(false)} />}

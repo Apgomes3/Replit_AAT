@@ -23,6 +23,13 @@ export const PLAN_VISIBILITY_LABELS: Record<PlanVisibility, string> = {
   everyone: 'Everyone in the company',
 };
 
+/** What a project plan is for; a project's plans are listed by category, which is also their title. */
+export const PLAN_CATEGORIES = ['global', 'design', 'engineering', 'procurement', 'other'] as const;
+export type PlanCategory = typeof PLAN_CATEGORIES[number];
+export const PLAN_CATEGORY_LABELS: Record<PlanCategory, string> = {
+  global: 'Global plan', design: 'Design plan', engineering: 'Engineering plan', procurement: 'Procurement plan', other: 'Other plan',
+};
+
 export type Person = { id: string; name: string; email: string; role: string };
 export type ProjectOption = { id: string; code: string; name: string };
 
@@ -46,6 +53,8 @@ export type Plan = {
   start_date: string | null;
   target_date: string | null;
   description: string | null;
+  /** Project plans: which kind of plan it is (null = not categorised). */
+  category?: PlanCategory | null;
   /** Links: a plan may be on a project, a design book (and its project) or an enquiry, or stand alone. */
   project: ProjectOption | null;
   team: { id: string; name: string; department: string; manager_name: string | null } | null;

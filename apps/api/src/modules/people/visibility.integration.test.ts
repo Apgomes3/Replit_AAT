@@ -123,6 +123,28 @@ describe.skipIf(!process.env.DATABASE_URL)('who sees whose work (PostgreSQL)', (
     expect((await call('boss', 'DELETE', `/my-work/commitments/${meeting.body.id}`)).status).toBe(200);
   });
 
+  it('gives a task 1 hour unless told otherwise, and books it in the week', async () => {
+    const t = await call('member', 'POST', '/my-work/tasks', { title: 'Quick check', start_date: '2027-03-03', due_date: '2027-03-03' });
+    expect(t.body.planned_hours).toBe(1);
+    const week = (await call('member', 'GET', '/my-work?from=2027-03-01&weeks=1')).body.weeks[0];
+    expect(week.tasks.find((x: any) => x.id === t.body.id)?.hours).toBe(1);
+    // Emptying the hours puts the default back; all day takes the day instead.
+    expect((await call('member', 'PATCH', `/my-work/tasks/${t.body.id}`, { planned_hours: null })).body.planned_hours).toBe(1);
+    expect((await call('member', 'PATCH', `/my-work/tasks/${t.body.id}`, { all_day: true })).body.planned_hours).toBeNull();
+    expect((await call('member', 'PATCH', `/my-work/tasks/${t.body.id}`, { all_day: false })).body.planned_hours).toBe(1);
+  });
+
+  it('shows the day load for me and my people only', async () => {
+    const load = await call('boss', 'GET', `/my-work/day-load?user_id=${ids.member}&from=2027-03-03&to=2027-03-04`);
+    expect(load.status).toBe(200);
+    expect(load.body.days.map((d: any) => d.date)).toEqual(['2027-03-03', '2027-03-04']);
+    expect(load.body.days[0].booked).toBe(1); // the 1 h task above
+    expect(load.body.days[0].capacity).toBeGreaterThan(0);
+    expect((await call('boss', 'GET', '/my-work/day-load?from=2027-03-03&to=2027-03-03')).status).toBe(200);
+    expect((await call('other', 'GET', `/my-work/day-load?user_id=${ids.member}&from=2027-03-03&to=2027-03-04`)).status).toBe(403);
+    expect((await call('boss', 'GET', '/my-work/day-load?from=2027-03-04&to=2027-03-03')).status).toBe(400);
+  });
+
   it('lists who a task can be given to, and moves a task to one of my people and back', async () => {
     const people = (await call('boss', 'GET', '/my-work/assignees')).body.data;
     expect(people[0]).toMatchObject({ id: ids.boss, is_me: true });
@@ -146,5 +168,37 @@ describe.skipIf(!process.env.DATABASE_URL)('who sees whose work (PostgreSQL)', (
     const back = await call('boss', 'PATCH', `/my-work/tasks/${mine.body.id}`, { user_id: ids.boss });
     expect(back.body.set_by).toBeNull();
     expect((await call('boss', 'DELETE', `/my-work/tasks/${mine.body.id}`)).status).toBe(200);
+  });
+
+  it('gives a task to several people: each sees it and books its hours, the others can work on it', async () => {
+    const made = await call('boss', 'POST', '/my-work/tasks', {
+      title: 'Joint review', user_ids: [ids.boss, ids.member, ids.deep], start_date: '2027-04-07', due_date: '2027-04-07', planned_hours: 2,
+    });
+    expect(made.status).toBe(201);
+    expect(made.body.people.map((p: any) => p.id)).toEqual([ids.boss, ids.deep, ids.member]); // lead first, then by name
+    for (const who of ['boss', 'member', 'deep']) {
+      expect((await call(who, 'GET', '/my-work')).body.tasks.map((t: any) => t.id)).toContain(made.body.id);
+      const load = await call('boss', 'GET', `/my-work/day-load?user_id=${ids[who]}&from=2027-04-07&to=2027-04-07`);
+      expect(load.body.days[0].booked).toBe(2);
+    }
+    // Not given to others while the boss is on it.
+    expect((await call('boss', 'GET', '/my-work')).body.assigned_out.map((t: any) => t.id)).not.toContain(made.body.id);
+
+    // Someone on it can tick it off for everyone, but not change who it is for or delete it.
+    expect((await call('member', 'PATCH', `/my-work/tasks/${made.body.id}`, { status: 'in_progress' })).body.status).toBe('in_progress');
+    expect((await call('member', 'PATCH', `/my-work/tasks/${made.body.id}`, { user_ids: [ids.member] })).status).toBe(403);
+    expect((await call('member', 'DELETE', `/my-work/tasks/${made.body.id}`)).status).toBe(403);
+    expect((await call('other', 'PATCH', `/my-work/tasks/${made.body.id}`, { status: 'done' })).status).toBe(404);
+    expect((await call('boss', 'POST', '/my-work/tasks', { title: 'Nope', user_ids: [ids.boss, ids.other] })).status).toBe(403);
+    expect((await call('boss', 'POST', '/my-work/tasks', { title: 'Nope', user_ids: [] })).status).toBe(400);
+
+    // The boss steps off: it moves to Given to others, listing everyone on it.
+    const moved = await call('boss', 'PATCH', `/my-work/tasks/${made.body.id}`, { user_ids: [ids.member, ids.deep] });
+    expect(moved.body.people.map((p: any) => p.id)).toEqual([ids.member, ids.deep]);
+    expect(moved.body.set_by).toBe('Vis boss');
+    expect((await call('boss', 'GET', '/my-work')).body.assigned_out.find((t: any) => t.id === made.body.id))
+      .toMatchObject({ assignee_name: 'Vis member, Vis deep' });
+    expect((await call('boss', 'GET', `/my-work/day-load?from=2027-04-07&to=2027-04-07`)).body.days[0].booked).toBe(0);
+    expect((await call('boss', 'DELETE', `/my-work/tasks/${made.body.id}`)).status).toBe(200);
   });
 });

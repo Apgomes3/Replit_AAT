@@ -41,7 +41,9 @@ const SUMMARY = `
     to_char(i.start_date, 'YYYY-MM-DD') AS start_date, to_char(i.target_date, 'YYYY-MM-DD') AS target_date,
     ${NAME('o')} AS owner_name, ${NAME('s')} AS sponsor_name, t.name AS team_name, t.department,
     (SELECT COALESCE(SUM(hours), 0)::float8 FROM initiative_time_entries te WHERE te.initiative_id = i.id) AS logged_hours,
-    (SELECT COALESCE(SUM(planned_hours), 0)::float8 FROM planning_personal_tasks pt WHERE pt.initiative_id = i.id) AS task_hours,
+    -- A task for several people takes its hours from each of them.
+    (SELECT COALESCE(SUM(planned_hours * (1 + (SELECT COUNT(*) FROM planning_personal_task_people tp WHERE tp.task_id = pt.id))), 0)::float8
+       FROM planning_personal_tasks pt WHERE pt.initiative_id = i.id) AS task_hours,
     (SELECT COUNT(*) FROM planning_personal_tasks pt WHERE pt.initiative_id = i.id)::int AS task_count,
     (SELECT COUNT(*) FROM planning_personal_tasks pt WHERE pt.initiative_id = i.id AND pt.status = 'done')::int AS tasks_done,
     ${COST_TOTAL}
@@ -149,7 +151,8 @@ router.get('/:id', async (req: AuthRequest, res, next) => {
              LEFT JOIN clients cl ON l.entity_type = 'client' AND cl.id = l.entity_id
              WHERE l.initiative_id = $1 ORDER BY l.created_at`, [id]),
       query(`SELECT t.id, t.title, t.status, t.progress_pct, to_char(t.due_date, 'YYYY-MM-DD') AS due_date, t.planned_hours::float8 AS planned_hours,
-               t.user_id, ${NAME('u')} AS user_name
+               t.user_id, CONCAT_WS(', ', ${NAME('u')},
+                 (SELECT string_agg(${NAME('x')}, ', ' ORDER BY ${NAME('x')}) FROM planning_personal_task_people tp JOIN users x ON x.id = tp.user_id WHERE tp.task_id = t.id)) AS user_name
              FROM planning_personal_tasks t JOIN users u ON u.id = t.user_id WHERE t.initiative_id = $1 ORDER BY t.status = 'done', t.due_date NULLS LAST`, [id]),
       query(`SELECT te.user_id, ${NAME('u')} AS user_name, SUM(te.hours)::float8 AS hours
              FROM initiative_time_entries te JOIN users u ON u.id = te.user_id WHERE te.initiative_id = $1 GROUP BY 1, 2 ORDER BY 3 DESC`, [id]),

@@ -22,7 +22,11 @@ export type PersonalTask = {
   all_day?: boolean;
   /** Who added it, when that was their manager rather than themselves. */
   set_by?: string | null;
+  created_by?: string | null;
+  /** Everyone it is for, the lead first. */
+  people?: TaskPerson[];
 };
+export type TaskPerson = { id: string; name: string };
 export type CommitmentKind = 'meeting' | 'role' | 'other';
 export type Commitment = {
   id: string; title: string; kind: CommitmentKind; weekdays: number[] | null; hours_per_day: number | null;
@@ -43,6 +47,8 @@ export type MyWork = {
 export type PersonalTaskPayload = Partial<{
   /** Whose task it is: the signed-in person (default) or someone they manage. */
   user_id: string;
+  /** Everyone it is for (the first leads): the signed-in person and/or people they manage. */
+  user_ids: string[];
   title: string; notes: string | null; project_id: string | null; initiative_id: string | null; enquiry_id: string | null;
   design_book_id: string | null; status: WorkStatus; progress_pct: number;
   start_date: string | null; due_date: string | null; planned_hours: number | null; start_time: string | null; all_day: boolean;
@@ -78,6 +84,37 @@ export const useAssignees = () => useQuery({
   queryKey: [...KEY, 'assignees'], staleTime: 60_000, retry: false,
   queryFn: () => api.get('/my-work/assignees').then(r => r.data.data as Assignee[]),
 });
+
+export type DayLoad = { date: string; capacity: number; booked: number; leave: number };
+/** Hours booked and available per day for me ('' or my id) or someone I manage, from–to. */
+export const useDayLoad = (userId: string, from: string | null, to: string | null) => useQuery({
+  queryKey: [...KEY, 'day-load', userId, from, to], enabled: !!from && !!to && from <= to, staleTime: 15_000, retry: false,
+  queryFn: () => api.get('/my-work/day-load', { params: { ...(userId ? { user_id: userId } : {}), from, to } }).then(r => r.data.days as DayLoad[]),
+});
+
+export type TaskSpan = { start_date: string | null; due_date: string | null; hours: number; all_day: boolean };
+export type Overload = { date: string; capacity: number; total: number };
+
+/**
+ * Days a task would push over what the person can work. Its hours spread evenly over the working
+ * days from start to due (as the workload books them); an all-day task takes the whole day.
+ * `replacing` is the same task as saved now, so its current hours are not counted twice.
+ */
+export function overloadedDays(days: DayLoad[], task: TaskSpan, replacing?: TaskSpan): Overload[] {
+  const share = (t: TaskSpan | undefined, day: DayLoad): number => {
+    if (!t) return 0;
+    const start = t.start_date ?? t.due_date;
+    const due = t.due_date ?? t.start_date;
+    if (!start || !due || day.date < start || day.date > due || day.capacity + day.leave <= 0) return 0;
+    if (t.all_day) return day.capacity;
+    const working = days.filter(d => d.date >= start && d.date <= due && d.capacity + d.leave > 0).length;
+    return working ? t.hours / working : 0;
+  };
+  return days
+    .map(d => ({ date: d.date, capacity: d.capacity, total: Math.round((d.booked - share(replacing, d) + share(task, d)) * 10) / 10, adds: share(task, d) }))
+    .filter(d => d.adds > 0 && d.total > d.capacity + 0.05)
+    .map(({ date, capacity, total }) => ({ date, capacity, total }));
+}
 
 type LinkOption = { id: string; code: string; name: string };
 export type LinkOptions = { projects: LinkOption[]; initiatives: LinkOption[]; enquiries: LinkOption[]; design_books: LinkOption[] };
@@ -150,6 +187,10 @@ export type WorkItem = {
   set_by?: string | null;
   /** Tasks I gave to someone else: who has it now. */
   assignee?: { id: string; name: string } | null;
+  /** Own tasks only: everyone it is for, the lead first. */
+  people?: TaskPerson[];
+  /** Own tasks only: who added it. */
+  created_by?: string | null;
 };
 
 /** Tasks I gave to other people, as planner rows. */
@@ -166,6 +207,7 @@ export const toWorkItems = (w: Partial<Pick<MyWork, 'plan_tasks' | 'tasks'>>): W
     key: `task:${t.id}`, kind: 'task' as const, id: t.id, title: t.title, status: t.status, progress_pct: t.progress_pct,
     start_date: t.start_date, due_date: t.due_date, is_milestone: false, project: t.project, initiative: t.initiative ?? null, enquiry: t.enquiry ?? null, design_book: t.design_book ?? null, plan: null,
     planned_hours: t.planned_hours, notes: t.notes, start_time: t.start_time ?? null, all_day: !!t.all_day, set_by: t.set_by ?? null,
+    people: t.people ?? [], created_by: t.created_by ?? null,
   })),
 ];
 

@@ -30,8 +30,17 @@ export type TeamInput = {
 export const PLAN_VISIBILITIES = ['private', 'team', 'everyone'] as const;
 export type PlanVisibility = typeof PLAN_VISIBILITIES[number];
 
+/** What a project plan is for. A project's plans are listed by category, and the category is their title. */
+export const PLAN_CATEGORIES = ['global', 'design', 'engineering', 'procurement', 'other'] as const;
+export type PlanCategory = typeof PLAN_CATEGORIES[number];
+export const PLAN_CATEGORY_LABELS: Record<PlanCategory, string> = {
+  global: 'Global plan', design: 'Design plan', engineering: 'Engineering plan', procurement: 'Procurement plan', other: 'Other plan',
+};
+
 export type PlanInput = {
   name?: string;
+  /** Project plans: which kind of plan it is (null = not categorised). */
+  category?: PlanCategory | null;
   /** null = not linked to a project. */
   project_id?: string | null;
   /** null = no team (a personal plan). */
@@ -252,7 +261,14 @@ export function validateLinkInput(body: any, { creating }: { creating: boolean }
 export function validatePlanInput(body: any, { creating, required = true }: { creating: boolean; required?: boolean }): Result<PlanInput> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Request body must be an object.' };
   const out: PlanInput & Record<string, unknown> = {};
-  let error = requiredName(body, creating, 255, out) || optionalText(body, 'description', 4000, out);
+  if (has(body, 'category')) {
+    if (body.category !== null && !PLAN_CATEGORIES.includes(body.category)) return { error: `category must be one of: ${PLAN_CATEGORIES.join(', ')}, or null.` };
+    out.category = body.category;
+  }
+  // A categorised plan needs no title of its own: it is called by its category ("Design plan").
+  const nameless = !has(body, 'name') || (typeof body.name === 'string' && !body.name.trim());
+  if (out.category && nameless && (creating || has(body, 'name'))) out.name = PLAN_CATEGORY_LABELS[out.category];
+  let error = (out.name ? null : requiredName(body, creating, 255, out)) || optionalText(body, 'description', 4000, out);
   if (error) return { error };
 
   for (const key of ['project_id', 'team_id', 'design_book_id', 'enquiry_id', 'initiative_id'] as const) {

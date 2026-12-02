@@ -1,5 +1,5 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
- import { FolderOpen, Package, BookOpen, FileText, Network, Search, Users, Upload, Boxes, Pipette, Container, Settings, ChevronRight, Ruler, ShoppingCart, Home, ClipboardList, Layers, GitBranch, DollarSign, BookMarked, PanelLeftClose, PanelLeftOpen, Fish, Activity, Sun, Wind, SlidersHorizontal, BriefcaseBusiness, ClipboardCheck, CalendarRange, PencilRuler, Gauge, Building2, Lightbulb, Library, Thermometer, Link2, BarChart3, Wrench, Globe, Truck, Factory, ExternalLink } from 'lucide-react';
+ import { FolderOpen, Package, BookOpen, FileText, Network, Search, Users, Upload, Boxes, Pipette, Container, Settings, ChevronRight, Ruler, ShoppingCart, Home, ClipboardList, Layers, GitBranch, DollarSign, BookMarked, PanelLeftClose, PanelLeftOpen, Fish, Activity, Sun, Wind, SlidersHorizontal, BriefcaseBusiness, ClipboardCheck, CalendarRange, ListTodo, PencilRuler, Gauge, Building2, Lightbulb, Library, Thermometer, Link2, BarChart3, Wrench, Globe, Truck, Factory, ExternalLink } from 'lucide-react';
 import { useState, useRef, useEffect, ReactNode } from 'react';
 import clsx from 'clsx';
 import { useCommandPalette } from '../../store/commandPaletteStore';
@@ -371,8 +371,9 @@ export default function LeftNav({ collapsed, onToggleCollapsed, onNavigate }: Le
               ⌘K
             </kbd>}
           </button>
-          <NavItemLink item={{ id: 'my-work', to: '/my-work', icon: ClipboardCheck, label: 'My Work' }} collapsed={collapsed} />
+          <NavItemLink item={{ id: 'my-work', to: '/my-work', icon: ClipboardCheck, label: 'Waiting on me' }} collapsed={collapsed} />
           <NavItemLink item={{ id: 'plans', to: '/plans', icon: CalendarRange, label: 'My Plans' }} collapsed={collapsed} />
+          <NavItemLink item={{ id: 'todo', to: '/todo', icon: ListTodo, label: 'To-do' }} collapsed={collapsed} />
         </div>
 
         {sharedItems.length > 0 && (

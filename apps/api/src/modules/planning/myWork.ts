@@ -2,7 +2,7 @@
 // commitments, with their booked hours against what they can work.
 import { query } from '../../db';
 import { getWorkload, WorkloadWeek } from './repository';
-import { TASK_LINKS } from './validation';
+import { DEFAULT_TASK_HOURS, TASK_LINKS } from './validation';
 import type { CommitmentInput, PersonalTaskInput, TaskLink, WorkStatus } from './validation';
 
 type ProjectRef = { id: string; code: string; name: string } | null;
@@ -22,7 +22,10 @@ export type PersonalTask = {
   initiative: ProjectRef; enquiry: ProjectRef; design_book: ProjectRef;
   /** Who added it, when that was someone else (their manager). */
   set_by: string | null; created_by: string | null;
+  /** Everyone it is for, the lead first. */
+  people: TaskPerson[];
 };
+export type TaskPerson = { id: string; name: string };
 export type Commitment = {
   id: string; title: string; kind: 'meeting' | 'role' | 'other'; weekdays: number[] | null; hours_per_day: number | null;
   capacity_pct: number | null; start_date: string; end_date: string | null; project: ProjectRef;
@@ -35,9 +38,17 @@ export type Commitment = {
 export type MyWork = {
   from: string; calendar_name: string; capacity_pct: number; weeks: WorkloadWeek[];
   plan_tasks: MyPlanTask[]; tasks: PersonalTask[]; commitments: Commitment[];
-  /** Tasks they added for someone else (open, or done in the last week). */
+  /** Tasks they added for other people (open, or done in the last week); assignee_name lists everyone on it. */
   assigned_out: Array<PersonalTask & { assignee_id: string; assignee_name: string }>;
 };
+
+const NAME = (u: string) => `COALESCE(NULLIF(TRIM(CONCAT_WS(' ', ${u}.first_name, ${u}.last_name)), ''), ${u}.email)`;
+/** Whether person $n is on task t: its lead or one of the people listed with them. */
+const ON_TASK = (n: number) => `(t.user_id = $${n} OR EXISTS (SELECT 1 FROM planning_personal_task_people tp WHERE tp.task_id = t.id AND tp.user_id = $${n}))`;
+/** Everyone a task is for, the lead first, then by name. */
+const PEOPLE = `(SELECT json_agg(json_build_object('id', x.id, 'name', x.name) ORDER BY x.lead DESC, x.name)
+    FROM (SELECT u.id, ${NAME('u')} AS name, u.id = t.user_id AS lead FROM users u
+          WHERE u.id = t.user_id OR u.id IN (SELECT tp.user_id FROM planning_personal_task_people tp WHERE tp.task_id = t.id)) x)`;
 
 const PROJECT = `CASE WHEN pr.id IS NULL THEN NULL ELSE json_build_object('id', pr.id, 'code', pr.project_code, 'name', pr.project_name) END`;
 const D = (col: string) => `to_char(${col}, 'YYYY-MM-DD')`;
@@ -51,7 +62,8 @@ const PERSONAL_SELECT = `
     CASE WHEN ini.id IS NULL THEN NULL ELSE json_build_object('id', ini.id, 'code', ini.code, 'name', ini.title) END AS initiative,
     CASE WHEN enq.id IS NULL THEN NULL ELSE json_build_object('id', enq.id, 'code', enq.enquiry_number, 'name', enq.title) END AS enquiry,
     CASE WHEN dbk.id IS NULL THEN NULL ELSE json_build_object('id', dbk.id, 'code', dbk.book_code, 'name', dbk.book_title) END AS design_book,
-    CASE WHEN t.created_by IS DISTINCT FROM t.user_id THEN (SELECT COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.first_name, s.last_name)), ''), s.email) FROM users s WHERE s.id = t.created_by) END AS set_by, t.created_by
+    CASE WHEN t.created_by IS DISTINCT FROM t.user_id THEN (SELECT COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.first_name, s.last_name)), ''), s.email) FROM users s WHERE s.id = t.created_by) END AS set_by, t.created_by,
+    ${PEOPLE} AS people
   FROM planning_personal_tasks t LEFT JOIN projects pr ON pr.id = t.project_id LEFT JOIN initiatives ini ON ini.id = t.initiative_id
   LEFT JOIN enquiries enq ON enq.id = t.enquiry_id LEFT JOIN design_books dbk ON dbk.id = t.design_book_id`;
 
@@ -76,7 +88,7 @@ export async function getMyWork(userId: string, from: string, weeks: number): Pr
     [userId],
   )).rows;
   const tasks = (await query(
-    `${PERSONAL_SELECT} WHERE t.user_id = $1 AND ${RECENTLY_DONE}
+    `${PERSONAL_SELECT} WHERE ${ON_TASK(1)} AND ${RECENTLY_DONE}
      ORDER BY COALESCE(t.due_date, t.start_date) NULLS LAST, t.created_at`, [userId],
   )).rows;
   const commitments = (await query(
@@ -86,8 +98,8 @@ export async function getMyWork(userId: string, from: string, weeks: number): Pr
   // Tasks this person gave to someone else, so they can follow and change them.
   const assignedOut = (await query(
     `${PERSONAL_SELECT.replace('SELECT t.id,', `SELECT t.user_id AS assignee_id,
-       (SELECT COALESCE(NULLIF(TRIM(CONCAT_WS(' ', a.first_name, a.last_name)), ''), a.email) FROM users a WHERE a.id = t.user_id) AS assignee_name, t.id,`)}
-     WHERE t.created_by = $1 AND t.user_id <> $1 AND ${RECENTLY_DONE}
+       (SELECT string_agg(p->>'name', ', ') FROM json_array_elements(${PEOPLE}) p) AS assignee_name, t.id,`)}
+     WHERE t.created_by = $1 AND NOT ${ON_TASK(1)} AND ${RECENTLY_DONE}
      ORDER BY COALESCE(t.due_date, t.start_date) NULLS LAST, t.created_at`, [userId],
   )).rows;
   return {
@@ -128,8 +140,8 @@ export async function listLinkedTasks(link: TaskLink, id: string): Promise<Linke
   return (await query(
     `SELECT t.id, t.title, t.status, t.progress_pct, ${D('t.start_date')} AS start_date, ${D('t.due_date')} AS due_date,
        t.planned_hours::float8 AS planned_hours, t.user_id,
-       COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email) AS user_name
-     FROM planning_personal_tasks t JOIN users u ON u.id = t.user_id
+       (SELECT string_agg(p->>'name', ', ') FROM json_array_elements(${PEOPLE}) p) AS user_name
+     FROM planning_personal_tasks t
      WHERE t.${link} = $1
      ORDER BY (t.status = 'done'), COALESCE(t.due_date, t.start_date) NULLS LAST, t.created_at`, [id],
   )).rows;
@@ -137,17 +149,36 @@ export async function listLinkedTasks(link: TaskLink, id: string): Promise<Linke
 
 // ---------- own tasks ----------
 
-export async function createPersonalTask(userId: string, input: PersonalTaskInput, actorId: string): Promise<PersonalTask> {
+export async function createPersonalTask(userId: string, input: PersonalTaskInput, actorId: string, others: string[] = []): Promise<PersonalTask> {
   const done = input.status === 'done';
   const r = await query(
     `INSERT INTO planning_personal_tasks (user_id, title, notes, project_id, status, progress_pct, start_date, due_date, planned_hours, completed_at, created_by,
        initiative_id, enquiry_id, design_book_id, start_time, all_day)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ${done ? 'NOW()' : 'NULL'}, $10, $11, $12, $13, $14, $15) RETURNING id`,
     [userId, input.title, input.notes ?? null, input.project_id ?? null, input.status ?? 'not_started',
-      input.progress_pct ?? (done ? 100 : 0), input.start_date ?? null, input.due_date ?? null, input.planned_hours ?? null, actorId,
+      input.progress_pct ?? (done ? 100 : 0), input.start_date ?? null, input.due_date ?? null,
+      input.all_day ? null : input.planned_hours ?? DEFAULT_TASK_HOURS, actorId,
       input.initiative_id ?? null, input.enquiry_id ?? null, input.design_book_id ?? null, input.start_time ?? null, input.all_day ?? false],
   );
+  await setOtherPeople(r.rows[0].id, userId, others);
   return (await getPersonalTask(r.rows[0].id))!;
+}
+
+/** Replaces the people listed with the lead (the lead is never listed twice). */
+async function setOtherPeople(id: string, leadId: string, others: string[]): Promise<void> {
+  await query(`DELETE FROM planning_personal_task_people WHERE task_id = $1`, [id]);
+  const ids = [...new Set(others)].filter(u => u !== leadId);
+  if (ids.length) {
+    await query(`INSERT INTO planning_personal_task_people (task_id, user_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING`, [id, ids]);
+  }
+}
+
+/** Ids of everyone on the task: the lead first, then the others. */
+export async function taskPeopleIds(id: string): Promise<string[]> {
+  return (await query(
+    `SELECT user_id FROM (SELECT user_id, 0 AS o FROM planning_personal_tasks WHERE id = $1
+       UNION ALL SELECT user_id, 1 FROM planning_personal_task_people WHERE task_id = $1) x ORDER BY o`, [id],
+  )).rows.map(r => r.user_id);
 }
 
 export async function getPersonalTask(id: string): Promise<(PersonalTask & { user_id: string }) | null> {
@@ -164,6 +195,8 @@ export async function updatePersonalTask(id: string, input: PersonalTaskInput): 
   if (TASK_LINKS.some(k => input[k])) {
     for (const k of TASK_LINKS) if (input[k] === undefined) set.push(`${k} = NULL`);
   }
+  // No longer all day: back to its own hours, the default hour if it never had any.
+  if (input.all_day === false && input.planned_hours === undefined) set.push(`planned_hours = COALESCE(planned_hours, ${DEFAULT_TASK_HOURS})`);
   if (input.status !== undefined) {
     set.push(input.status === 'done' ? 'completed_at = COALESCE(completed_at, NOW())' : 'completed_at = NULL');
     if (input.status === 'done' && input.progress_pct === undefined) set.push('progress_pct = 100');
@@ -176,9 +209,16 @@ export async function updatePersonalTask(id: string, input: PersonalTaskInput): 
   return r.rows[0] ? getPersonalTask(id) : null;
 }
 
-/** Gives the task to someone else; whoever moves it becomes the person it is from. */
-export async function reassignPersonalTask(id: string, userId: string, actorId: string): Promise<void> {
-  await query(`UPDATE planning_personal_tasks SET user_id = $2, created_by = $3, updated_at = NOW() WHERE id = $1`, [id, userId, actorId]);
+/**
+ * Sets who the task is for: people[0] leads, the rest are listed with them. When the lead changes,
+ * whoever moved it becomes the person it is from.
+ */
+export async function setPersonalTaskPeople(id: string, people: string[], actorId: string): Promise<void> {
+  const [lead, ...others] = people;
+  await query(
+    `UPDATE planning_personal_tasks SET created_by = CASE WHEN user_id <> $2 THEN $3 ELSE created_by END, user_id = $2, updated_at = NOW() WHERE id = $1`,
+    [id, lead, actorId]);
+  await setOtherPeople(id, lead!, others);
 }
 
 export type Assignee = { id: string; name: string; is_me: boolean };

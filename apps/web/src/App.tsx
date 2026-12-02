@@ -81,6 +81,7 @@ import EnquiryDetail from './pages/business-development/EnquiryDetail';
 import DraftingSetup from './pages/drafting/DraftingSetup';
 import PlanBoard from './pages/drafting/PlanBoard';
 import MyPlansPage from './pages/plans/MyPlansPage';
+import TodoPage from './pages/my-work/TodoPage';
 import ResourcesPage from './pages/resources/ResourcesPage';
 import { LEGACY_ROUTE_REDIRECTS } from './lib/navigation';
 import { isEditorRole } from './lib/roles';
@@ -166,6 +167,7 @@ const router = createBrowserRouter(createRoutesFromElements(
             <Route path="search" element={<SearchPage />} />
              <Route path="my-work" element={<SearchPage work />} />
             <Route path="plans" element={<MyPlansPage />} />
+            <Route path="todo" element={<TodoPage />} />
             <Route path="plans/:id" element={<PlanBoard />} />
             <Route element={<AdminLayout />}>
               <Route path="admin/users" element={<AdminUsers />} />

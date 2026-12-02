@@ -210,6 +210,11 @@ CREATE TABLE IF NOT EXISTS planning_plan_members (
 CREATE INDEX IF NOT EXISTS idx_planning_plan_members_user ON planning_plan_members (user_id);
 CREATE SEQUENCE IF NOT EXISTS planning_plan_code_seq START 1;
 
+-- What a project plan is for. A project's plans are listed by category; the category is their
+-- title. NULL = not categorised (plans made before this, and plans not linked to a project).
+ALTER TABLE drafting_plans ADD COLUMN IF NOT EXISTS category VARCHAR(20)
+  CHECK (category IN ('global', 'design', 'engineering', 'procurement', 'other'));
+
 -- Finished tasks are 100% complete.
 UPDATE drafting_tasks SET progress_pct = 100 WHERE status = 'done' AND progress_pct <> 100;
 
@@ -253,4 +258,19 @@ ALTER TABLE planning_personal_tasks ADD COLUMN IF NOT EXISTS enquiry_id UUID REF
 ALTER TABLE planning_personal_tasks ADD COLUMN IF NOT EXISTS design_book_id UUID REFERENCES design_books(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_personal_tasks_enquiry ON planning_personal_tasks (enquiry_id) WHERE enquiry_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_personal_tasks_design_book ON planning_personal_tasks (design_book_id) WHERE design_book_id IS NOT NULL;
+
+-- Every task takes time: one that does not say how long takes 1 hour (all-day tasks take the
+-- whole day instead), so dated tasks book hours in the workload. The API no longer leaves it
+-- empty, so this only fills tasks saved before; done tasks keep what they had.
+ALTER TABLE planning_personal_tasks ALTER COLUMN planned_hours SET DEFAULT 1;
+UPDATE planning_personal_tasks SET planned_hours = 1 WHERE planned_hours IS NULL AND NOT all_day AND status <> 'done';
+
+-- A task can be for several people. user_id stays the lead; the others are listed here. Each
+-- person books the task's planned hours, and status is shared: one tick closes it for everyone.
+CREATE TABLE IF NOT EXISTS planning_personal_task_people (
+  task_id UUID NOT NULL REFERENCES planning_personal_tasks(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (task_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_personal_task_people_user ON planning_personal_task_people (user_id);
 `;

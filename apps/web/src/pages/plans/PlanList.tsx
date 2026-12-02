@@ -15,7 +15,7 @@ const VISIBILITY_TITLE: Record<PlanVisibility, string> = { private: 'Private', t
 const formatDate = (iso: string | null) =>
   iso ? new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 
-export default function PlanList({ plans, loading, error, onRetry, defaults, showLink = true, emptyText, compact = false }: {
+export default function PlanList({ plans, loading, error, onRetry, defaults, showLink = true, emptyText, compact = false, hideNew = false }: {
   plans: Plan[] | undefined;
   loading: boolean;
   error?: boolean;
@@ -25,6 +25,8 @@ export default function PlanList({ plans, loading, error, onRetry, defaults, sho
   showLink?: boolean;
   emptyText: string;
   compact?: boolean;
+  /** Leave out the "New plan" button (the page offers its own). */
+  hideNew?: boolean;
 }) {
   const user = useAuthStore(s => s.user);
   const navigate = useNavigate();
@@ -33,11 +35,11 @@ export default function PlanList({ plans, loading, error, onRetry, defaults, sho
   const mayEdit = (p: Plan) => user?.role === 'admin' || p.owner?.id === user?.id || p.members.some(m => m.id === user?.id);
 
   return <div>
-    <div className="flex justify-end mb-3">
+    {!hideNew && <div className="flex justify-end mb-3">
       <button onClick={() => setEditing('new')} className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm font-bold">
         <Plus className="w-4 h-4" /> New plan
       </button>
-    </div>
+    </div>}
     {error ? <div className="p-6 text-sm text-rose-700">Plans could not be loaded. {onRetry && <button className="underline font-bold" onClick={onRetry}>Try again</button>}</div>
       : loading ? <div className="space-y-2">{[1, 2].map(i => <div key={i} className="h-12 skeleton rounded-xl" />)}</div>
       : !plans?.length ? <div className={`bg-white rounded-xl border border-dashed border-[#c9d9d2] ${compact ? 'p-6' : 'p-14'} text-center`}>

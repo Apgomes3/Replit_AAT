@@ -8,13 +8,14 @@ import toast from 'react-hot-toast';
 import api from '../../lib/api';
 import { apiErrorMessage } from './draftingApi';
 import { addDays } from './taskTiming';
+import DayLoadWarning from '../my-work/DayLoadWarning';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 type Form = { kind: 'task' | 'weekly'; title: string; hours: string; start: string; end: string; weekdays: number[] };
 
 export default function AddWorkForPerson({ userId, name, weekStart }: { userId: string; name: string; weekStart: string }) {
   const qc = useQueryClient();
-  const fresh = (): Form => ({ kind: 'task', title: '', hours: '', start: weekStart, end: addDays(weekStart, 4), weekdays: [0, 1, 2, 3, 4] });
+  const fresh = (): Form => ({ kind: 'task', title: '', hours: '1', start: weekStart, end: addDays(weekStart, 4), weekdays: [0, 1, 2, 3, 4] });
   const [form, setForm] = useState<Form | null>(null);
   const save = useMutation({
     mutationFn: async (f: Form): Promise<void> => { await (f.kind === 'task'
@@ -88,6 +89,8 @@ export default function AddWorkForPerson({ userId, name, weekStart }: { userId: 
         <button disabled={save.isPending} className="px-3 py-1 rounded-md bg-blue-600 text-white hover:bg-blue-700 font-bold disabled:opacity-60">Add</button>
       </div>
     </div>
+    {form.kind === 'task' && <DayLoadWarning userId={userId} who={name}
+      task={{ start_date: form.start || null, due_date: form.end || form.start || null, hours: Number(form.hours) || 1, all_day: false }} />}
     <p className="text-[11px] text-stone-400">It appears in {first}'s My Work as from you and books their hours. {first} can update it there.</p>
   </form>;
 }

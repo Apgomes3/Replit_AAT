@@ -7,7 +7,7 @@ import { authenticate, AuthRequest, getModuleAccessLevel } from '../../middlewar
 import { logAudit } from '../../db/audit';
 import * as repo from '../drafting/repository';
 import {
-  isUuid, PLAN_STATUSES, validateDateChanges, validateGroupInput, validateLinkInput, validatePlanInput, validateTaskInput,
+  isUuid, PLAN_CATEGORIES, PLAN_STATUSES, validateDateChanges, validateGroupInput, validateLinkInput, validatePlanInput, validateTaskInput,
 } from '../drafting/validation';
 import { canEditPlan, canViewPlan, PlanViewer } from './planAccess';
 
@@ -283,6 +283,10 @@ router.post('/plans', async (req: AuthRequest, res, next) => {
   try {
     const { value, error } = validatePlanInput(req.body, { creating: true, required: false });
     if (error) return fail(res, 400, 'VALIDATION', error);
+    // A project's plans are listed by category, so a new project plan says which kind it is.
+    if (value!.project_id && !value!.category) {
+      return fail(res, 400, 'VALIDATION', `A project plan needs a category: ${PLAN_CATEGORIES.join(', ')}.`);
+    }
     const peopleError = await checkPeople(value!.member_ids);
     if (peopleError) return fail(res, 400, 'VALIDATION', peopleError);
     const plan = await repo.createPlan(value!, req.user!.id, { codePrefix: 'PL' });

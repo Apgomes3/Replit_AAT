@@ -2,7 +2,7 @@
 // Any signed-in user can make plans; the board itself reuses the Drafting board (pages/drafting).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
-import type { Person, Plan, PlanStatus, PlanVisibility, ProjectOption } from '../drafting/draftingApi';
+import type { Person, Plan, PlanCategory, PlanStatus, PlanVisibility, ProjectOption } from '../drafting/draftingApi';
 
 export type PlanLinkFilter = { project_id?: string; design_book_id?: string; enquiry_id?: string; initiative_id?: string; mine?: boolean };
 
@@ -17,6 +17,8 @@ export type PlannerOptions = {
 
 export type GlobalPlanPayload = {
   name: string;
+  /** Project plans: which kind of plan it is; the plan is then called by it. */
+  category: PlanCategory | null;
   project_id: string | null;
   design_book_id: string | null;
   enquiry_id: string | null;
@@ -64,12 +66,12 @@ export function useSaveGlobalPlan() {
 export function planToPayload(p: Plan | null, links: Partial<GlobalPlanPayload> = {}): GlobalPlanPayload {
   if (!p) {
     return {
-      name: '', project_id: null, design_book_id: null, enquiry_id: null, initiative_id: null, team_id: null, visibility: 'private',
+      name: '', category: null, project_id: null, design_book_id: null, enquiry_id: null, initiative_id: null, team_id: null, visibility: 'private',
       member_ids: [], status: 'active', start_date: null, target_date: null, description: null, ...links,
     };
   }
   return {
-    name: p.name, project_id: p.project?.id ?? null, design_book_id: p.design_book?.id ?? null, enquiry_id: p.enquiry?.id ?? null,
+    name: p.name, category: p.category ?? null, project_id: p.project?.id ?? null, design_book_id: p.design_book?.id ?? null, enquiry_id: p.enquiry?.id ?? null,
     initiative_id: p.initiative?.id ?? null,
     team_id: p.team?.id ?? null, visibility: p.visibility, member_ids: p.members.map(m => m.id), status: p.status,
     start_date: p.start_date, target_date: p.target_date, description: p.description,

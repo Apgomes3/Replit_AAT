@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { query, withTransaction } from '../../db';
 import { addDays, FALLBACK_CALENDAR, hoursOn, WorkCalendar } from './calendar';
 import type { CalendarInput, LeaveInput, ResourceInput } from './validation';
+import { DEFAULT_TASK_HOURS } from './validation';
 import { commitmentHours, personalTaskHours } from './booking';
 
 type Db = Pick<PoolClient, 'query'>;
@@ -279,10 +280,15 @@ export async function getWorkload(opts: PeopleScope & { userIds?: string[]; from
   )).rows;
   const leave = await listLeave({ userIds: ids, from: opts.from, to });
   const ownTasks = (await query(
-    `SELECT t.id, t.user_id, t.title, t.planned_hours::float8 AS planned_hours, t.all_day, pr.project_code,
+    // Every open dated task books time: its own hours, or the default hour when it has none.
+    // A task for several people books its hours for each of them (the lead and everyone listed with them).
+    `SELECT t.id, w.user_id, t.title, COALESCE(t.planned_hours, ${DEFAULT_TASK_HOURS})::float8 AS planned_hours, t.all_day, pr.project_code,
        to_char(t.start_date, 'YYYY-MM-DD') AS start_date, to_char(t.due_date, 'YYYY-MM-DD') AS due_date
-     FROM planning_personal_tasks t LEFT JOIN projects pr ON pr.id = t.project_id
-     WHERE t.user_id = ANY($1::uuid[]) AND t.status <> 'done' AND (t.planned_hours IS NOT NULL OR t.all_day)
+     FROM planning_personal_tasks t
+     JOIN (SELECT id AS task_id, user_id FROM planning_personal_tasks
+           UNION SELECT task_id, user_id FROM planning_personal_task_people) w ON w.task_id = t.id
+     LEFT JOIN projects pr ON pr.id = t.project_id
+     WHERE w.user_id = ANY($1::uuid[]) AND t.status <> 'done'
        AND COALESCE(t.start_date, t.due_date) <= $3 AND COALESCE(t.due_date, t.start_date) >= $2`,
     [ids, opts.from, to],
   )).rows;

@@ -10,16 +10,18 @@ import {
   useDeletePersonalTask, useLinkOptions, useMyProjects, useMyWork, useSaveCommitment, useSavePersonalTask, useUpdatePlanTask, WEEKDAY_SHORT,
   WorkItem,
 } from './myWorkApi';
+import type { TaskPerson, TaskSpan } from './myWorkApi';
 import { useAuthStore } from '../../store/authStore';
 import GoogleCalendarCard from './GoogleCalendarCard';
 import { MonthCalendar, WeekCalendar } from './MyWorkCalendar';
 import WorkForPicker from './WorkForPicker';
+import DayLoadWarning from './DayLoadWarning';
 
 type View = 'list' | 'week' | 'month';
 const VIEW_KEY = 'my-work:view';
 const savedView = (): View => { try { const v = localStorage.getItem(VIEW_KEY); return v === 'week' || v === 'month' ? v : 'list'; } catch { return 'list'; } };
 
-const mondayOf = (iso: string) => addDays(iso, -((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7));
+export const mondayOf = (iso: string) => addDays(iso, -((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7));
 const fmt = (iso: string | null) => iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
 const input = 'border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/30';
 
@@ -32,6 +34,8 @@ export default function MyWorkPlanner() {
   const groups = useMemo(() => groupWork(items, today), [items, today]);
   const given = useMemo(() => work.data ? groupWork(assignedOutItems(work.data), today).flatMap(g => g.items) : [], [work.data, today]);
   const [showDone, setShowDone] = useState(false);
+  const [showGiven, setShowGiven] = useState(false);
+  const [showAllOpen, setShowAllOpen] = useState(false);
   const [view, setViewState] = useState<View>(savedView);
   const [month, setMonth] = useState(today);
   const setView = (v: View) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* per-browser convenience only */ } };
@@ -49,7 +53,7 @@ export default function MyWorkPlanner() {
           {(['list', 'week', 'month'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
             className={`px-3 py-1 rounded-md text-xs font-bold capitalize ${view === v ? 'bg-blue-600 text-white' : 'text-stone-600 hover:text-blue-600'}`}>{v}</button>)}
         </div>
-        <Link to="/my-work" className="text-xs font-semibold text-blue-600 hover:underline">Approvals and records assigned to me →</Link>
+        <Link to="/my-work" className="text-xs font-semibold text-blue-600 hover:underline">Waiting on me →</Link>
       </div>
     </div>
 
@@ -76,24 +80,36 @@ export default function MyWorkPlanner() {
         <QuickAdd />
         {work.isLoading ? <div className="p-5"><div className="h-24 skeleton rounded-lg" /></div>
           : work.isError ? <p className="p-5 text-sm text-rose-700">Your work could not be loaded. <button className="underline font-semibold" onClick={() => work.refetch()}>Try again</button></p>
-          : !groups.length ? <div className="p-10 text-center text-sm text-stone-500"><Inbox className="mx-auto w-8 h-8 text-stone-300 mb-2" />Nothing assigned to you yet. Add a task above.</div>
-          : groups.map(g => {
-              const collapsed = g.id === 'done' && !showDone;
-              return <div key={g.id} className="border-t border-stone-100">
-                <button type="button" onClick={() => g.id === 'done' && setShowDone(v => !v)}
-                  className={`w-full flex items-center gap-2 px-5 pt-3 pb-1.5 text-[11px] font-bold uppercase tracking-[.12em] ${g.id === 'overdue' ? 'text-rose-600' : 'text-stone-500'} ${g.id === 'done' ? 'cursor-pointer' : 'cursor-default'}`}>
-                  {g.id === 'done' && <ChevronDown className={`w-3.5 h-3.5 transition-transform ${collapsed ? '-rotate-90' : ''}`} />}
-                  {BUCKET_LABELS[g.id]} <span className="font-semibold text-stone-400">{g.items.length}</span>
-                </button>
-                {!collapsed && <ul>{g.items.map(i => <WorkRow key={i.key} item={i} today={today} />)}</ul>}
-              </div>;
-            })}
-        {given.length > 0 && <div className="border-t border-stone-100">
-          <div className="px-5 pt-3 pb-1.5 text-[11px] font-bold uppercase tracking-[.12em] text-stone-500">
-            Given to others <span className="font-semibold text-stone-400">{given.length}</span>
-          </div>
-          <ul aria-label="Tasks given to others">{given.map(i => <WorkRow key={i.key} item={i} today={today} />)}</ul>
-        </div>}
+          : !groups.length && !given.length ? <div className="p-10 text-center text-sm text-stone-500"><Inbox className="mx-auto w-8 h-8 text-stone-300 mb-2" />Nothing assigned to you yet. Add a task above.</div>
+          : <>
+            {/* Streamlined: the first few open tasks, most urgent first; the rest on request. */}
+            {(() => {
+              const open = groups.filter(g => g.id !== 'done');
+              const total = open.reduce((n, g) => n + g.items.length, 0);
+              let budget = showAllOpen ? Infinity : HOME_LIMIT;
+              return <>
+                {open.map(g => {
+                  const items = g.items.slice(0, budget);
+                  budget -= items.length;
+                  if (!items.length) return null;
+                  return <div key={g.id} className="border-t border-stone-100">
+                    <div className={`px-5 pt-3 pb-1.5 text-[11px] font-bold uppercase tracking-[.12em] ${g.id === 'overdue' ? 'text-rose-600' : 'text-stone-500'}`}>
+                      {BUCKET_LABELS[g.id]} <span className="font-semibold text-stone-400">{g.items.length}</span>
+                    </div>
+                    <ul>{items.map(i => <WorkRow key={i.key} item={i} today={today} />)}</ul>
+                  </div>;
+                })}
+                {!total && <p className="border-t border-stone-100 px-5 py-4 text-sm text-stone-500">Nothing open. Add a task above.</p>}
+                {total > HOME_LIMIT && <button type="button" onClick={() => setShowAllOpen(v => !v)}
+                  className="w-full border-t border-stone-100 px-5 py-2 text-left text-xs font-bold text-blue-600 hover:bg-stone-50">
+                  {showAllOpen ? 'Show less' : `Show ${total - HOME_LIMIT} more`}
+                </button>}
+              </>;
+            })()}
+            <FoldedSection label="Done recently" items={groups.find(g => g.id === 'done')?.items ?? []} open={showDone} onToggle={() => setShowDone(v => !v)} today={today} />
+            <FoldedSection label="Given to others" items={given} open={showGiven} onToggle={() => setShowGiven(v => !v)} today={today} />
+            <Link to="/todo" className="block border-t border-stone-100 px-5 py-2.5 text-xs font-semibold text-stone-500 hover:text-blue-600">All your tasks in To-do →</Link>
+          </>}
       </div>
       <div className="space-y-5 self-start">
         <Commitments list={work.data?.commitments ?? []} />
@@ -103,7 +119,28 @@ export default function MyWorkPlanner() {
   </section>;
 }
 
-function WeekStrip({ weeks, loading, from, today, onShift, onToday }: {
+/** How many tasks a section shows on Home before "Show more". */
+const HOME_LIMIT = 4;
+
+/** A closed-by-default section on Home (done, given to others): its count, then up to four tasks, then the rest on request. */
+function FoldedSection({ label, items, open, onToggle, today }: { label: string; items: WorkItem[]; open: boolean; onToggle: () => void; today: string }) {
+  const [all, setAll] = useState(false);
+  if (!items.length) return null;
+  return <div className="border-t border-stone-100">
+    <button type="button" aria-expanded={open} onClick={onToggle}
+      className="w-full flex items-center gap-2 px-5 py-2.5 text-[11px] font-bold uppercase tracking-[.12em] text-stone-500 hover:text-stone-700">
+      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? '' : '-rotate-90'}`} />
+      {label} <span className="font-semibold text-stone-400">{items.length}</span>
+    </button>
+    {open && <>
+      <ul aria-label={label}>{(all ? items : items.slice(0, HOME_LIMIT)).map(i => <WorkRow key={i.key} item={i} today={today} />)}</ul>
+      {items.length > HOME_LIMIT && <button type="button" onClick={() => setAll(v => !v)} className="px-5 pb-2.5 text-xs font-bold text-blue-600 hover:underline">
+        {all ? 'Show less' : `Show ${items.length - HOME_LIMIT} more`}</button>}
+    </>}
+  </div>;
+}
+
+export function WeekStrip({ weeks, loading, from, today, onShift, onToday }: {
   weeks: WorkloadWeek[]; loading: boolean; from: string; today: string; onShift: (d: number) => void; onToday: () => void;
 }) {
   const thisMonday = mondayOf(today);
@@ -148,52 +185,89 @@ const workForBody = (v: string) => {
   };
 };
 
+/** The people a task is for as ids, lead first; [] means just me. */
+const isJustMe = (ids: string[], myId: string | undefined) => !ids.length || (ids.length === 1 && ids[0] === myId);
+
 /**
- * Who a task is for: me or someone I manage. Type a name and the matches pop up; Enter takes the
- * first. Hidden when there is no one else to choose. value '' = me.
+ * Who a task is for: any number of people I manage, and/or me, as chips (the first leads). Type a
+ * name and the matches pop up; Enter adds the first. Hidden when there is no one else to choose.
+ * value [] = just me. `known` names people already on the task who are not in my list.
  */
-function AssigneeSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+function PeopleSelect({ value, onChange, known = [] }: { value: string[]; onChange: (ids: string[]) => void; known?: TaskPerson[] }) {
   const people = useAssignees();
   const list = people.data ?? [];
   const [text, setText] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const listId = useId();
-  if (list.length < 2) return null;
-  const chosen = list.find(p => (p.is_me ? '' : p.id) === value);
-  const label = !chosen || chosen.is_me ? 'Me' : chosen.name;
+  const myId = list.find(p => p.is_me)?.id;
+  if (list.length < 2 && isJustMe(value, myId)) return null;
+  const chosen = value.length ? value : myId ? [myId] : [];
+  const nameOf = (id: string) => id === myId ? 'Me' : list.find(p => p.id === id)?.name ?? known.find(p => p.id === id)?.name ?? 'Someone';
   const words = (text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = list.filter(p => words.every(w => (p.is_me ? `me ${p.name}` : p.name).toLowerCase().includes(w))).slice(0, 8);
-  const pick = (p: typeof list[number]) => { onChange(p.is_me ? '' : p.id); setText(null); };
+  const matches = list.filter(p => !chosen.includes(p.id) && words.every(w => (p.is_me ? `me ${p.name}` : p.name).toLowerCase().includes(w))).slice(0, 8);
+  // Adding someone to a task that is just mine gives it to them; anyone after that joins them.
+  // To stay on it too, add Me back from the list.
+  const add = (p: typeof list[number]) => { onChange(isJustMe(chosen, myId) && !p.is_me ? [p.id] : [...chosen, p.id]); setText(''); setActive(0); };
+  const remove = (id: string) => onChange(chosen.filter(x => x !== id));
 
-  return <div className="relative">
-    <input role="combobox" aria-label="Assign to" aria-expanded={text !== null} aria-controls={listId} title="Who the task is for"
-      value={text ?? label} placeholder="Type a name…"
-      onFocus={e => { setText(''); setActive(0); e.target.select(); }}
+  return <div className="relative flex flex-wrap items-center gap-1" role="group" aria-label="People on this task">
+    {chosen.map((id, i) => <span key={id} title={i === 0 && chosen.length > 1 ? 'Leads the task' : undefined}
+      className={`inline-flex items-center gap-1 rounded-full pl-2 pr-1 py-0.5 text-xs font-semibold ${id === myId ? 'bg-stone-100 text-stone-700' : 'bg-violet-50 text-violet-700'}`}>
+      {nameOf(id)}
+      {chosen.length > 1 && <button type="button" aria-label={`Remove ${nameOf(id)}`} onClick={() => remove(id)} className="rounded-full p-0.5 hover:bg-white/80"><X className="w-3 h-3" /></button>}
+    </span>)}
+    <input role="combobox" aria-label="Add a person" aria-expanded={text !== null} aria-controls={listId} title="Add someone to the task"
+      value={text ?? ''} placeholder="+ person"
+      onFocus={() => { setText(''); setActive(0); }}
       onChange={e => { setText(e.target.value); setActive(0); }}
       onBlur={() => setText(null)}
       onKeyDown={e => {
         if (e.key === 'ArrowDown') { e.preventDefault(); setActive(i => Math.min(i + 1, matches.length - 1)); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(i => Math.max(i - 1, 0)); }
-        else if (e.key === 'Enter' && text !== null) { e.preventDefault(); if (matches[active]) pick(matches[active]); (e.target as HTMLInputElement).blur(); }
+        else if (e.key === 'Enter' && text !== null) { e.preventDefault(); if (matches[active]) add(matches[active]); }
+        else if (e.key === 'Backspace' && !text && chosen.length > 1) remove(chosen[chosen.length - 1]!);
         else if (e.key === 'Escape') { setText(null); (e.target as HTMLInputElement).blur(); }
       }}
-      className={`${input} w-40 ${value ? 'text-violet-700 font-semibold' : ''}`} />
-    {text !== null && <ul id={listId} role="listbox" className="absolute z-20 mt-1 w-56 max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg py-1">
+      className={`${input} w-24`} />
+    {text !== null && <ul id={listId} role="listbox" className="absolute left-0 top-full z-20 mt-1 w-56 max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg py-1">
       {matches.map((p, i) => <li key={p.id} role="option" aria-selected={i === active}
         // mousedown, not click: picking happens before the input loses focus and closes the list.
-        onMouseDown={e => { e.preventDefault(); pick(p); }} onMouseEnter={() => setActive(i)}
+        onMouseDown={e => { e.preventDefault(); add(p); }} onMouseEnter={() => setActive(i)}
         className={`px-3 py-1.5 text-sm cursor-pointer ${i === active ? 'bg-blue-50 text-blue-800' : 'text-stone-700'}`}>
         {p.is_me ? <><span className="font-semibold">Me</span> <span className="text-stone-400">({p.name})</span></> : p.name}
       </li>)}
-      {!matches.length && <li className="px-3 py-1.5 text-xs text-stone-400">No one you manage matches.</li>}
+      {!matches.length && <li className="px-3 py-1.5 text-xs text-stone-400">{list.length < 2 ? 'There is no one else you can add.' : 'No one else you manage matches.'}</li>}
     </ul>}
   </div>;
 }
 
-function QuickAdd() {
+/** "Given to Alex" / "Given to Alex and Sam" / "Shared with Alex" for a toast. */
+function givenToast(ids: string[], myId: string | undefined, nameOf: (id: string) => string): string | null {
+  const others = ids.filter(id => id !== myId).map(nameOf);
+  if (!others.length) return null;
+  const names = others.length === 1 ? others[0] : `${others.slice(0, -1).join(', ')} and ${others[others.length - 1]}`;
+  return ids.includes(myId ?? '') ? `Shared with ${names}` : `Given to ${names}`;
+}
+
+/** A day-load warning for each person on the task. */
+function PeopleDayLoad({ ids, myId, nameOf, task, replacingFor, replacing, className }: {
+  ids: string[]; myId: string | undefined; nameOf: (id: string) => string; task: TaskSpan;
+  /** People the task already books, so its saved hours are not counted twice for them. */
+  replacingFor?: string[]; replacing?: TaskSpan; className: string;
+}) {
+  const list = ids.length ? ids : [myId ?? ''];
+  return <>{list.map(id => <DayLoadWarning key={id || 'me'} className={className}
+    userId={id === myId ? '' : id} who={id && id !== myId ? nameOf(id) : undefined} task={task}
+    replacing={replacingFor?.includes(id) || (!id && replacingFor?.includes(myId ?? '')) ? replacing : undefined} />)}</>;
+}
+
+export function QuickAdd() {
   const save = useSavePersonalTask();
   const people = useAssignees();
-  const [f, setF] = useState({ title: '', work_for: '', start_date: '', due_date: '', planned_hours: '', start_time: '', all_day: false, user_id: '' });
+  const myId = people.data?.find(p => p.is_me)?.id;
+  const nameOf = (id: string) => people.data?.find(p => p.id === id)?.name ?? 'them';
+  const blank = { title: '', work_for: '', start_date: '', due_date: '', planned_hours: '1', start_time: '', all_day: false, user_ids: [] as string[] };
+  const [f, setF] = useState(blank);
   const [more, setMore] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -203,10 +277,11 @@ function QuickAdd() {
       await save.mutateAsync({ body: {
         title: f.title.trim(), ...workForBody(f.work_for), start_date: f.start_date || null, due_date: f.due_date || null,
         planned_hours: !f.all_day && f.planned_hours ? Number(f.planned_hours) : null, start_time: !f.all_day && f.start_time ? f.start_time : null, all_day: f.all_day,
-        ...(f.user_id ? { user_id: f.user_id } : {}),
+        ...(isJustMe(f.user_ids, myId) ? {} : { user_ids: f.user_ids }),
       } });
-      if (f.user_id) toast.success(`Given to ${people.data?.find(p => p.id === f.user_id)?.name ?? 'them'}`);
-      setF({ title: '', work_for: f.work_for, start_date: '', due_date: '', planned_hours: '', start_time: '', all_day: false, user_id: '' });
+      const msg = givenToast(f.user_ids, myId, nameOf);
+      if (msg) toast.success(msg);
+      setF({ ...blank, work_for: f.work_for });
     } catch (err) { toast.error(apiErrorMessage(err, 'Could not add the task')); }
   };
   return <form onSubmit={submit} className="p-4 flex flex-wrap items-center gap-2">
@@ -214,31 +289,39 @@ function QuickAdd() {
     <input aria-label="New task" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Add a task… (Enter to save)"
       className="flex-1 min-w-[200px] text-sm px-2 py-1.5 rounded-lg focus:outline-none focus:bg-stone-50" />
     <WorkForPicker value={f.work_for} onChange={v => setF({ ...f, work_for: v })} />
-    <AssigneeSelect value={f.user_id} onChange={v => setF({ ...f, user_id: v })} />
+    <PeopleSelect value={f.user_ids} onChange={v => setF({ ...f, user_ids: v })} />
     <input aria-label="Due date" type="date" value={f.due_date} onChange={e => setF({ ...f, due_date: e.target.value })} className={input} />
+    {!f.all_day && <label className="text-xs text-stone-500 flex items-center gap-1" title="How long it takes (1 h unless you change it)">
+      <input aria-label="Planned hours" type="number" min={0.5} step={0.5} value={f.planned_hours} onChange={e => setF({ ...f, planned_hours: e.target.value })} className={`${input} w-16`} /> h</label>}
     <button type="button" onClick={() => setMore(v => !v)} className="text-xs font-semibold text-stone-500 hover:text-blue-600">{more ? 'Less' : 'More'}</button>
     <button disabled={save.isPending || !f.title.trim()} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-50">Add</button>
+    <PeopleDayLoad className="basis-full ml-6" ids={f.user_ids} myId={myId} nameOf={nameOf}
+      task={{ start_date: f.start_date || null, due_date: f.due_date || null, hours: Number(f.planned_hours) || 1, all_day: f.all_day }} />
     {more && <div className="basis-full flex flex-wrap items-center gap-2 pl-6">
       <label className="text-xs text-stone-500 flex items-center gap-1">Start<input aria-label="Start date" type="date" value={f.start_date} max={f.due_date || undefined} onChange={e => setF({ ...f, start_date: e.target.value })} className={input} /></label>
       <label className="text-xs text-stone-500 flex items-center gap-1"><input aria-label="All day" type="checkbox" checked={f.all_day} onChange={e => setF({ ...f, all_day: e.target.checked })} /> All day</label>
       {!f.all_day && <>
         <label className="text-xs text-stone-500 flex items-center gap-1">At<input aria-label="Start time" type="time" value={f.start_time} onChange={e => setF({ ...f, start_time: e.target.value })} className={input} /></label>
-        <label className="text-xs text-stone-500 flex items-center gap-1">Effort<input aria-label="Planned hours" type="number" min={0.5} step={0.5} value={f.planned_hours} onChange={e => setF({ ...f, planned_hours: e.target.value })} placeholder="h" className={`${input} w-20`} /> h</label>
       </>}
       <span className="text-[11px] text-stone-400">{f.all_day
         ? 'All day books your whole working day on each day from start to due.'
-        : "Effort is spread over the working days from start to due and shows in your week. A time puts it in order in that day's calendar list."}</span>
+        : "Every task takes 1 h unless you change it. The hours are spread over the working days from start to due and show in the week. A time puts it in order in that day's calendar list."}</span>
     </div>}
   </form>;
 }
 
-function WorkRow({ item, today }: { item: WorkItem; today: string }) {
+export function WorkRow({ item, today }: { item: WorkItem; today: string }) {
   const savePlan = useUpdatePlanTask();
   const saveOwn = useSavePersonalTask();
   const remove = useDeletePersonalTask();
   const [editing, setEditing] = useState(false);
+  const myId = useAuthStore(s => s.user?.id);
   const done = item.status === 'done';
   const late = !done && !!item.due_date && item.due_date < today;
+  /** Everyone else on a shared task of mine. */
+  const withOthers = (item.people ?? []).filter(p => p.id !== myId).map(p => p.name);
+  /** The others on a shared task may work on it, but only the lead or whoever added it can delete it. */
+  const canDelete = !item.people?.length || item.people[0]!.id === myId || item.created_by === myId || !!item.assignee;
 
   const update = async (body: { status?: WorkItem['status']; progress_pct?: number }) => {
     try {
@@ -260,7 +343,11 @@ function WorkRow({ item, today }: { item: WorkItem; today: string }) {
       </div>
       <div className="text-[11px] text-stone-500 truncate">
         {item.plan ? <Link to={`/drafting/plans/${item.plan.id}`} className="hover:text-blue-600">{item.plan.code}</Link>
-          : item.assignee ? <span className="text-violet-700 font-semibold">For {item.assignee.name}</span> : item.set_by ? <span className="text-blue-700 font-semibold">From {item.set_by}</span> : <span>Own task</span>}
+          : item.assignee ? <span className="text-violet-700 font-semibold">For {item.assignee.name}</span>
+          : <>
+            {item.set_by ? <span className="text-blue-700 font-semibold">From {item.set_by}</span> : !withOthers.length && <span>Own task</span>}
+            {withOthers.length > 0 && <>{item.set_by && ' · '}<span className="text-violet-700 font-semibold" title={item.people!.map(p => p.name).join(', ')}>With {withOthers.join(', ')}</span></>}
+          </>}
         {item.project && <> · <Link to={`/projects/${item.project.id}`} className="hover:text-blue-600"><span className="font-mono">{item.project.code}</span> {item.project.name}</Link></>}
         {item.initiative && <> · <Link to={`/initiatives/${item.initiative.id}`} className="hover:text-blue-600"><span className="font-mono">{item.initiative.code}</span> {item.initiative.name}</Link></>}
         {item.enquiry && <> · <Link to={`/enquiries/${item.enquiry.id}`} className="hover:text-blue-600"><span className="font-mono">{item.enquiry.code}</span> {item.enquiry.name}</Link></>}
@@ -280,8 +367,8 @@ function WorkRow({ item, today }: { item: WorkItem; today: string }) {
     <div className="w-12 flex justify-end gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
       {item.kind === 'task' && <>
         <button aria-label={`Edit ${item.title}`} onClick={() => setEditing(true)} className="p-1 text-stone-400 hover:text-blue-600"><Pencil className="w-3.5 h-3.5" /></button>
-        <button aria-label={`Delete ${item.title}`} onClick={() => { if (window.confirm(`Delete "${item.title}"?`)) remove.mutateAsync(item.id).catch(err => toast.error(apiErrorMessage(err, 'Could not delete'))); }}
-          className="p-1 text-stone-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+        {canDelete && <button aria-label={`Delete ${item.title}`} onClick={() => { if (window.confirm(`Delete "${item.title}"?`)) remove.mutateAsync(item.id).catch(err => toast.error(apiErrorMessage(err, 'Could not delete'))); }}
+          className="p-1 text-stone-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>}
       </>}
     </div>
   </li>;
@@ -291,32 +378,39 @@ function EditOwnTask({ item, onClose }: { item: WorkItem; onClose: () => void })
   const save = useSavePersonalTask();
   const people = useAssignees();
   const myId = useAuthStore(s => s.user?.id);
-  const owner = item.assignee?.id ?? '';
+  const nameOf = (id: string) => people.data?.find(p => p.id === id)?.name ?? item.people?.find(p => p.id === id)?.name ?? 'them';
+  /** Everyone on it now, lead first ([] = just me, as on older data without people). */
+  const onIt = (item.people ?? []).map(p => p.id);
+  const before = isJustMe(onIt, myId) ? [] : onIt;
+  /** Only the lead, or whoever added it, changes who it is for; the others just see the names. */
+  const mayMove = !onIt.length || onIt[0] === myId || item.created_by === myId || !!item.assignee;
   const [f, setF] = useState({
     title: item.title, notes: item.notes ?? '', work_for: workForValue(item), start_date: item.start_date ?? '',
-    due_date: item.due_date ?? '', planned_hours: item.planned_hours ? String(item.planned_hours) : '', start_time: item.start_time ?? '', all_day: !!item.all_day,
-    user_id: owner,
+    due_date: item.due_date ?? '', planned_hours: String(item.planned_hours ?? 1), start_time: item.start_time ?? '', all_day: !!item.all_day,
+    user_ids: before,
   });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!f.title.trim()) return toast.error('Title is required');
     if (f.start_date && f.due_date && f.due_date < f.start_date) return toast.error('The due date cannot be before the start date');
-    const moved = f.user_id !== owner;
+    const moved = f.user_ids.join() !== before.join();
     try {
       await save.mutateAsync({ id: item.id, body: {
         title: f.title.trim(), notes: f.notes.trim() || null, ...workForBody(f.work_for), start_date: f.start_date || null,
         due_date: f.due_date || null, planned_hours: !f.all_day && f.planned_hours ? Number(f.planned_hours) : null,
         start_time: !f.all_day && f.start_time ? f.start_time : null, all_day: f.all_day,
-        ...(moved && (f.user_id || myId) ? { user_id: f.user_id || myId } : {}),
+        ...(moved && myId ? { user_ids: f.user_ids.length ? f.user_ids : [myId] } : {}),
       } });
-      if (moved) toast.success(f.user_id ? `Given to ${people.data?.find(p => p.id === f.user_id)?.name ?? 'them'}` : 'Back on your list');
+      if (moved) toast.success(givenToast(f.user_ids, myId, nameOf) ?? 'Back on your list');
       onClose();
     } catch (err) { toast.error(apiErrorMessage(err, 'Could not save the task')); }
   };
   return <form onSubmit={submit} className="flex flex-wrap items-center gap-2 py-1">
     <input aria-label="Title" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} className={`${input} flex-1 min-w-[200px]`} />
     <WorkForPicker value={f.work_for} onChange={v => setF({ ...f, work_for: v })} />
-    <AssigneeSelect value={f.user_id} onChange={v => setF({ ...f, user_id: v })} />
+    {mayMove ? <PeopleSelect value={f.user_ids} onChange={v => setF({ ...f, user_ids: v })} known={item.people} />
+      : <span className="text-xs text-violet-700 font-semibold" title="Only the lead, or whoever added the task, can change who it is for">
+        With {(item.people ?? []).filter(p => p.id !== myId).map(p => p.name).join(', ')}</span>}
     <input aria-label="Start date" type="date" value={f.start_date} onChange={e => setF({ ...f, start_date: e.target.value })} className={input} />
     <input aria-label="Due date" type="date" value={f.due_date} onChange={e => setF({ ...f, due_date: e.target.value })} className={input} />
     <label className="text-xs text-stone-500 flex items-center gap-1"><input aria-label="All day" type="checkbox" checked={f.all_day} onChange={e => setF({ ...f, all_day: e.target.checked })} /> All day</label>
@@ -325,6 +419,11 @@ function EditOwnTask({ item, onClose }: { item: WorkItem; onClose: () => void })
       <input aria-label="Planned hours" type="number" min={0.5} step={0.5} placeholder="h" value={f.planned_hours} onChange={e => setF({ ...f, planned_hours: e.target.value })} className={`${input} w-20`} />
     </>}
     <input aria-label="Notes" value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })} placeholder="Notes" className={`${input} basis-full`} />
+    <PeopleDayLoad className="basis-full" ids={f.user_ids} myId={myId} nameOf={nameOf}
+      task={{ start_date: f.start_date || null, due_date: f.due_date || null, hours: Number(f.planned_hours) || 1, all_day: f.all_day }}
+      // Someone newly added has none of its hours on their days yet.
+      replacingFor={onIt.length ? onIt : myId ? [myId] : []}
+      replacing={{ start_date: item.start_date, due_date: item.due_date, hours: item.planned_hours ?? 1, all_day: !!item.all_day }} />
     <button disabled={save.isPending} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-bold">Save</button>
     <button type="button" onClick={onClose} className="px-2 py-1.5 text-sm text-stone-500">Cancel</button>
   </form>;

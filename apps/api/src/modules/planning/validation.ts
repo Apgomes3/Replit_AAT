@@ -152,7 +152,10 @@ export function validatePersonalTaskInput(body: any, { creating }: { creating: b
   if (has(body, 'planned_hours')) {
     const v = body.planned_hours;
     if (v !== null && v !== '' && (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 2000)) return { error: 'planned_hours must be more than 0 and at most 2000, or empty.' };
-    out.planned_hours = v === '' || v === null ? null : Math.round(v * 100) / 100;
+    // Every task takes some time: left empty, it counts as the default hour.
+    out.planned_hours = v === '' || v === null ? DEFAULT_TASK_HOURS : Math.round(v * 100) / 100;
+  } else if (creating) {
+    out.planned_hours = DEFAULT_TASK_HOURS;
   }
   if (has(body, 'start_time')) {
     const t = parseTimeOfDay(body.start_time);
@@ -168,6 +171,9 @@ export function validatePersonalTaskInput(body: any, { creating }: { creating: b
   if (!creating && Object.keys(out).length === 0) return { error: 'Nothing to update.' };
   return { value: out };
 }
+
+/** Hours a personal task takes when no one has said otherwise; it books the person's time like any task. */
+export const DEFAULT_TASK_HOURS = 1;
 
 export const COMMITMENT_KINDS = ['meeting', 'role', 'other'] as const;
 export type CommitmentInput = {

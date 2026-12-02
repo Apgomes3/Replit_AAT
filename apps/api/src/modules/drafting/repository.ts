@@ -1,7 +1,7 @@
 // All SQL for the drafting module lives here; routes never build queries.
 import type { PoolClient } from 'pg';
 import { query, withTransaction } from '../../db';
-import type { GroupInput, LinkInput, PlanInput, PlanStatus, PlanVisibility, TaskInput, TaskPriority, TaskStatus, TeamInput } from './validation';
+import type { GroupInput, LinkInput, PlanCategory, PlanInput, PlanStatus, PlanVisibility, TaskInput, TaskPriority, TaskStatus, TeamInput } from './validation';
 import { computeFloat, DateChange, LinkType, pushSchedule, shortfallDays } from './schedule';
 import { loadPlanCalendar } from '../planning/repository';
 import { workingDaysBetween, workingDayShift } from '../planning/calendar';
@@ -39,6 +39,8 @@ export type Plan = {
   initiative: { id: string; code: string; title: string } | null;
   owner: { id: string; name: string } | null;
   visibility: PlanVisibility;
+  /** Project plans: global, design, engineering, procurement or other (null = not categorised). */
+  category: PlanCategory | null;
   members: Array<{ id: string; name: string }>;
   task_count: number;
   done_count: number;
@@ -136,7 +138,7 @@ const PLAN_SELECT = `
     CASE WHEN ini.id IS NULL THEN NULL ELSE json_build_object('id', ini.id, 'code', ini.code, 'title', ini.title) END AS initiative,
     CASE WHEN o.id IS NULL THEN NULL ELSE json_build_object('id', o.id,
       'name', COALESCE(NULLIF(TRIM(CONCAT_WS(' ', o.first_name, o.last_name)), ''), o.email)) END AS owner,
-    p.visibility,
+    p.visibility, p.category,
     COALESCE((SELECT json_agg(json_build_object('id', u.id, 'name', ${PERSON_NAME}) ORDER BY u.first_name, u.last_name)
       FROM planning_plan_members pm JOIN users u ON u.id = pm.user_id WHERE pm.plan_id = p.id), '[]'::json) AS members,
     (SELECT COUNT(*)::int FROM drafting_tasks dt WHERE dt.plan_id = p.id) AS task_count,
@@ -370,12 +372,12 @@ export async function createPlan(input: PlanInput, actorId: string, opts: { code
     const inserted = await db.query(
       `INSERT INTO drafting_plans
          (plan_code, name, project_id, team_id, design_book_id, enquiry_id, visibility, owner_user_id,
-          status, start_date, target_date, description, created_by, updated_by, initiative_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $8, $8, $13) RETURNING id`,
+          status, start_date, target_date, description, created_by, updated_by, initiative_id, category)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $8, $8, $13, $14) RETURNING id`,
       [code, input.name, await bookProject(db, input) ?? null, input.team_id ?? null, input.design_book_id ?? null,
         input.enquiry_id ?? null, input.visibility ?? (input.team_id ? 'team' : 'private'), actorId,
         input.status ?? 'active', input.start_date ?? null, input.target_date ?? null, input.description ?? null,
-        input.initiative_id ?? null],
+        input.initiative_id ?? null, input.category ?? null],
     );
     if (input.member_ids?.length) await replacePlanMembers(db, inserted.rows[0].id, input.member_ids);
     return (await getPlan(inserted.rows[0].id, db))!;
@@ -772,7 +774,7 @@ export async function updatePlan(id: string, input: PlanInput, actorId: string):
     const fields = { ...input, project_id: await bookProject(db, input) };
     for (const key of [
       'name', 'project_id', 'team_id', 'design_book_id', 'enquiry_id', 'initiative_id', 'visibility',
-      'status', 'start_date', 'target_date', 'description', 'calendar_id', 'auto_schedule',
+      'status', 'start_date', 'target_date', 'description', 'calendar_id', 'auto_schedule', 'category',
     ] as const) {
       if (fields[key] !== undefined) { values.push(fields[key]); set.push(`${key} = $${values.length}`); }
     }

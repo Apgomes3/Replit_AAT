@@ -43,14 +43,14 @@ export default function SearchPage({ work = false }: { work?: boolean }) {
     queryFn: () => api.get(`${endpoint}?${params}`).then(r => r.data),
     enabled: work || q.trim().length >= 2,
   });
-  const title = work ? 'My Work' : 'Search';
+  const title = work ? 'Waiting on me' : 'Search';
   return (
     <div>
     <PageHeader
       crumbs={[{ label: title }]}
       title={title}
       subtitle={work ? 'Approvals and records waiting on you, most urgent first.' : 'Find people, projects, clients and products by name or code.'}
-      actions={<Link className="text-sm font-medium text-blue-600 hover:text-blue-800" to={work ? '/search' : '/my-work'}>{work ? 'Search all records' : 'My Work'}</Link>}
+      actions={<Link className="text-sm font-medium text-blue-600 hover:text-blue-800" to={work ? '/search' : '/my-work'}>{work ? 'Search all records' : 'Waiting on me'}</Link>}
     />
     <div className="p-6 max-w-5xl mx-auto">
       <form onSubmit={e => { e.preventDefault(); update('q', draft.trim()); }} className="flex gap-2 mb-4">

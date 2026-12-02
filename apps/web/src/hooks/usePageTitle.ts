@@ -28,7 +28,7 @@ const ROUTE_TITLES: { path: string; title: string }[] = [
   { path: '/documents', title: 'Documents' },
   { path: '/graph', title: 'Graph Explorer' },
   { path: '/search', title: 'Search' },
-  { path: '/my-work', title: 'My Work' },
+  { path: '/my-work', title: 'Waiting on me' },
   { path: '/clients/:id', title: 'Client' },
   { path: '/clients', title: 'Clients & Contacts' },
   { path: '/people/:id', title: 'Person' },

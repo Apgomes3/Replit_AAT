@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { bucketOf, describeCommitment, groupWork, toWorkItems } from './myWorkApi';
+import { bucketOf, describeCommitment, DayLoad, groupWork, overloadedDays, toWorkItems } from './myWorkApi';
+
+describe('overloadedDays', () => {
+  // Mon–Wed 8 h days; Mon already has 7.5 h booked, Tue 2 h, Wed is all leave.
+  const days: DayLoad[] = [
+    { date: '2026-12-07', capacity: 8, booked: 7.5, leave: 0 },
+    { date: '2026-12-08', capacity: 8, booked: 2, leave: 0 },
+    { date: '2026-12-09', capacity: 0, booked: 0, leave: 8 },
+  ];
+  const task = (start: string, due: string, hours: number, all_day = false) => ({ start_date: start, due_date: due, hours, all_day });
+
+  it('flags a day the new task takes past its hours', () => {
+    expect(overloadedDays(days, task('2026-12-07', '2026-12-07', 1))).toEqual([{ date: '2026-12-07', capacity: 8, total: 8.5 }]);
+    expect(overloadedDays(days, task('2026-12-08', '2026-12-08', 1))).toEqual([]);
+  });
+
+  it('spreads hours over the working days, and flags work on a day of leave', () => {
+    // 3 h over Mon–Wed: 1 h a day (Wed counts as a working day on leave).
+    expect(overloadedDays(days, task('2026-12-07', '2026-12-09', 3)).map(d => d.date)).toEqual(['2026-12-07', '2026-12-09']);
+  });
+
+  it('does not count the task being edited twice', () => {
+    const saved = task('2026-12-07', '2026-12-07', 0.5);
+    expect(overloadedDays(days, saved, saved)).toEqual([]);
+    // Monday's 7.5 h includes its 0.5 h: making it 1 h fills the day exactly, 1.5 h goes over.
+    expect(overloadedDays(days, task('2026-12-07', '2026-12-07', 1), saved)).toEqual([]);
+    expect(overloadedDays(days, task('2026-12-07', '2026-12-07', 1.5), saved)).toEqual([{ date: '2026-12-07', capacity: 8, total: 8.5 }]);
+  });
+});
 
 // Thursday 12 Nov 2026: this week runs to Sun 15 Nov, next week to Sun 22 Nov.
 const TODAY = '2026-11-12';

@@ -65,6 +65,16 @@ describe('global plan routes', () => {
     expect(mocked.createPlan).not.toHaveBeenCalled();
   });
 
+  it('names a project plan by its category, and refuses a project plan without one', async () => {
+    mocked.createPlan.mockResolvedValue({ id: PLAN, plan_code: 'PL-2026-0002', project: { id: BOOK }, visibility: 'private' });
+    const r = await call('POST', '/plans', { name: '', project_id: BOOK, category: 'procurement' });
+    expect(r.status).toBe(201);
+    expect(mocked.createPlan).toHaveBeenCalledWith(expect.objectContaining({ name: 'Procurement plan', category: 'procurement', project_id: BOOK }), 'actor-1', { codePrefix: 'PL' });
+    expect((await call('POST', '/plans', { name: 'Untitled', project_id: BOOK })).json.error.message).toMatch(/needs a category/);
+    expect((await call('POST', '/plans', { project_id: BOOK, category: 'catering' })).status).toBe(400);
+    expect(mocked.createPlan).toHaveBeenCalledTimes(1);
+  });
+
   it('lists only plans the user can see, optionally only their own', async () => {
     mocked.listPlans.mockResolvedValue([]);
     await call('GET', `/plans?design_book_id=${BOOK}&mine=1`);

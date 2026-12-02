@@ -9,6 +9,7 @@ import { logAudit } from '../../db/audit';
 import { query } from '../../db';
 import * as repo from './myWork';
 import { getTeamWorkload } from './teamWorkload';
+import { getWorkload } from './repository';
 import { canManagePerson, peopleManaged } from '../people/visibility';
 import { updateTask } from '../drafting/repository';
 import { addDays } from './calendar';
@@ -91,6 +92,37 @@ async function forWhom(req: AuthRequest): Promise<{ userId?: string; error?: str
   return active && (await canManagePerson(req.user!, target)) ? { userId: target } : { error: NOT_YOURS };
 }
 
+const MAX_PEOPLE = 20;
+
+/**
+ * Who a task is for, from body user_ids (the first leads) or user_id; undefined when neither is sent.
+ * Each person must be the signed-in person or someone they manage, except people already on the
+ * task (`keep`), who may stay.
+ */
+async function peopleFor(req: AuthRequest, keep: string[] = []): Promise<{ people?: string[]; error?: string }> {
+  const body = req.body ?? {};
+  let list: unknown[];
+  if (body.user_ids !== undefined && body.user_ids !== null) {
+    if (!Array.isArray(body.user_ids)) return { error: 'user_ids must be a list of people.' };
+    list = body.user_ids;
+  } else if (body.user_id !== undefined && body.user_id !== null) list = [body.user_id];
+  else return {};
+  if (!list.length) return { error: 'A task needs at least one person.' };
+  if (!list.every(isUuid)) return { error: 'user_ids must be valid ids.' };
+  const people = [...new Set(list as string[])];
+  if (people.length > MAX_PEOPLE) return { error: `A task can be for at most ${MAX_PEOPLE} people.` };
+  const fresh = people.filter(u => u !== me(req) && !keep.includes(u));
+  if (fresh.length) {
+    const active = (await query(`SELECT id FROM users WHERE id = ANY($1::uuid[]) AND is_active IS NOT FALSE`, [fresh])).rows.length;
+    if (active !== fresh.length) return { error: NOT_YOURS };
+    for (const u of fresh) if (!(await canManagePerson(req.user!, u))) return { error: NOT_YOURS };
+  }
+  return { people };
+}
+
+const peopleError = (res: Response, error: string) =>
+  error === NOT_YOURS ? fail(res, 403, 'FORBIDDEN', error) : fail(res, 400, 'VALIDATION', error);
+
 /** Whether the signed-in person may change this item: it is theirs, or they added it for someone still under them. */
 async function mayChange(req: AuthRequest, item: { user_id: string; created_by: string | null } | null): Promise<boolean> {
   if (!item) return false;
@@ -98,6 +130,27 @@ async function mayChange(req: AuthRequest, item: { user_id: string; created_by: 
   if (item.created_by !== me(req)) return false;
   return canManagePerson(req.user!, item.user_id);
 }
+
+/**
+ * Hours booked against hours available, day by day, for the signed-in person or someone they
+ * manage (?user_id): lets the task forms warn when a day would go over. ?from and ?to, at most 12 weeks.
+ */
+router.get('/day-load', async (req: AuthRequest, res, next) => {
+  try {
+    const userId = typeof req.query.user_id === 'string' && req.query.user_id ? req.query.user_id : me(req);
+    if (!isUuid(userId)) return fail(res, 400, 'VALIDATION', 'user_id must be a valid id.');
+    if (!(await canManagePerson(req.user!, userId))) return fail(res, 403, 'FORBIDDEN', NOT_YOURS);
+    const { from, to } = req.query as Record<string, string>;
+    if (!isIsoDate(from) || !isIsoDate(to) || to < from) return fail(res, 400, 'VALIDATION', 'from and to must be dates (YYYY-MM-DD), to not before from.');
+    const monday = addDays(from, -((new Date(`${from}T00:00:00Z`).getUTCDay() + 6) % 7));
+    const weeks = Math.ceil(((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${monday}T00:00:00Z`)) / 86_400_000 + 1) / 7);
+    if (weeks > 12) return fail(res, 400, 'VALIDATION', 'Ask for at most 12 weeks.');
+    const [row] = await getWorkload({ userIds: [userId], from: monday, weeks });
+    const days = (row?.weeks ?? []).flatMap(w => w.days ?? []).filter(d => d.date >= from && d.date <= to)
+      .map(d => ({ date: d.date, capacity: d.capacity, booked: d.booked, leave: d.leave }));
+    res.json({ user_id: userId, days });
+  } catch (e) { next(e); }
+});
 
 /** Who the signed-in person can give a task to: themselves first, then everyone they manage. */
 router.get('/assignees', async (req: AuthRequest, res, next) => {
@@ -110,10 +163,13 @@ router.post('/tasks', async (req: AuthRequest, res, next) => {
   try {
     const { value, error } = validatePersonalTaskInput(req.body, { creating: true });
     if (error) return fail(res, 400, 'VALIDATION', error);
-    const who = await forWhom(req);
-    if (who.error) return fail(res, who.error === NOT_YOURS ? 403 : 400, who.error === NOT_YOURS ? 'FORBIDDEN' : 'VALIDATION', who.error);
-    const task = await repo.createPersonalTask(who.userId!, value!, me(req));
-    if (who.userId !== me(req)) await logAudit(me(req), 'planning_personal_task', task.id, 'CREATE', { for_user_id: who.userId, title: task.title });
+    const who = await peopleFor(req);
+    if (who.error) return peopleError(res, who.error);
+    const [lead, ...others] = who.people ?? [me(req)];
+    const task = await repo.createPersonalTask(lead!, value!, me(req), others);
+    if (task.people.some(p => p.id !== me(req))) {
+      await logAudit(me(req), 'planning_personal_task', task.id, 'CREATE', { for_user_ids: task.people.map(p => p.id), title: task.title });
+    }
     res.status(201).json(task);
   } catch (e) { handleDbError(e, res, next); }
 });
@@ -121,19 +177,26 @@ router.post('/tasks', async (req: AuthRequest, res, next) => {
 router.patch('/tasks/:id', async (req: AuthRequest, res, next) => {
   try {
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid id.');
-    const { user_id: _target, ...fields } = (req.body ?? {}) as Record<string, unknown>;
-    const reassigning = req.body?.user_id !== undefined && req.body?.user_id !== null;
-    // Sending only user_id moves the task to someone else; any other fields are edited as usual.
-    const { value, error } = reassigning && !Object.keys(fields).length ? { value: {}, error: undefined }
+    const { user_id: _target, user_ids: _targets, ...fields } = (req.body ?? {}) as Record<string, unknown>;
+    const changingPeople = (req.body?.user_id ?? req.body?.user_ids) != null;
+    // Sending only the people moves or shares the task; any other fields are edited as usual.
+    const { value, error } = changingPeople && !Object.keys(fields).length ? { value: {}, error: undefined }
       : validatePersonalTaskInput(fields, { creating: false });
     if (error) return fail(res, 400, 'VALIDATION', error);
     const current = await repo.getPersonalTask(pid(req));
-    if (!(await mayChange(req, current))) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
-    if (reassigning && req.body.user_id !== current!.user_id) {
-      const who = await forWhom(req);
-      if (who.error) return fail(res, who.error === NOT_YOURS ? 403 : 400, who.error === NOT_YOURS ? 'FORBIDDEN' : 'VALIDATION', who.error);
-      await repo.reassignPersonalTask(pid(req), who.userId!, me(req));
-      await logAudit(me(req), 'planning_personal_task', pid(req), 'UPDATE', { from_user_id: current!.user_id, to_user_id: who.userId });
+    const onIt = current ? await repo.taskPeopleIds(pid(req)) : [];
+    // The lead, or whoever added it for people under them, may change anything; the others on it
+    // may change the work (status, dates, notes) but not who it is for.
+    const owner = await mayChange(req, current);
+    if (!owner && !onIt.includes(me(req))) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
+    if (changingPeople) {
+      const who = await peopleFor(req, onIt);
+      if (who.error) return peopleError(res, who.error);
+      if (who.people!.join() !== onIt.join()) {
+        if (!owner) return fail(res, 403, 'FORBIDDEN', 'Only the lead, or whoever added the task, can change who it is for.');
+        await repo.setPersonalTaskPeople(pid(req), who.people!, me(req));
+        await logAudit(me(req), 'planning_personal_task', pid(req), 'UPDATE', { from_user_ids: onIt, to_user_ids: who.people });
+      }
     }
     res.json(Object.keys(value!).length ? await repo.updatePersonalTask(pid(req), value!) : await repo.getPersonalTask(pid(req)));
   } catch (e) { handleDbError(e, res, next); }
@@ -143,7 +206,10 @@ router.delete('/tasks/:id', async (req: AuthRequest, res, next) => {
   try {
     if (!isUuid(pid(req))) return fail(res, 400, 'VALIDATION', 'id must be a valid id.');
     const current = await repo.getPersonalTask(pid(req));
-    if (!(await mayChange(req, current))) return fail(res, 404, 'NOT_FOUND', 'Task not found.');
+    if (!(await mayChange(req, current))) {
+      const onIt = current ? (await repo.taskPeopleIds(pid(req))).includes(me(req)) : false;
+      return onIt ? fail(res, 403, 'FORBIDDEN', 'Only the lead, or whoever added the task, can delete it.') : fail(res, 404, 'NOT_FOUND', 'Task not found.');
+    }
     await repo.deletePersonalTask(pid(req));
     res.json({ ok: true });
   } catch (e) { next(e); }

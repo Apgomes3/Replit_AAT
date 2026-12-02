@@ -2,9 +2,10 @@
 // optional team, who can see it, and who it is shared with.
 import { useState } from 'react';
 import toast from 'react-hot-toast';
+import { Search, X } from 'lucide-react';
 import DraftingModal, { fieldInput, fieldLabel } from '../drafting/DraftingModal';
 import {
-  apiErrorMessage, Plan, PLAN_STATUSES, PLAN_STATUS_LABELS, PLAN_VISIBILITIES, PLAN_VISIBILITY_LABELS, PlanStatus, PlanVisibility,
+  apiErrorMessage, Plan, PLAN_CATEGORIES, PLAN_CATEGORY_LABELS, PlanCategory, PLAN_STATUSES, PLAN_STATUS_LABELS, PLAN_VISIBILITIES, PLAN_VISIBILITY_LABELS, PlanStatus, PlanVisibility,
 } from '../drafting/draftingApi';
 import { GlobalPlanPayload, planToPayload, usePlannerOptions, useSaveGlobalPlan } from './plansApi';
 
@@ -32,14 +33,24 @@ export default function GlobalPlanForm({ plan, defaults, onClose, onSaved }: {
     set({ project_id: null, design_book_id: null, enquiry_id: null, initiative_id: null });
   };
 
+  // A project plan is called by its category ("Design plan"). Plans made before categories keep
+  // their own title, which can still be changed.
+  const isProjectPlan = kind === 'project';
+  const ownTitle = !!plan && !(Object.values(PLAN_CATEGORY_LABELS) as string[]).includes(plan.name);
+  const showName = !isProjectPlan || ownTitle;
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) return toast.error('Plan name is required');
+    if (isProjectPlan && !form.category) return toast.error('Choose the kind of project plan');
+    const name = isProjectPlan && !ownTitle ? PLAN_CATEGORY_LABELS[form.category!] : form.name.trim();
+    if (!name) return toast.error('Plan name is required');
     if (kind !== 'none' && !(form.project_id || form.design_book_id || form.enquiry_id || form.initiative_id)) return toast.error('Choose what this plan is linked to, or pick "Nothing"');
     if (form.visibility === 'team' && !form.team_id) return toast.error('Pick a team, or choose another visibility');
     if (form.start_date && form.target_date && form.target_date < form.start_date) return toast.error('Target date cannot be before start date');
     try {
-      const saved = await save.mutateAsync({ id: plan?.id, body: { ...form, name: form.name.trim(), description: form.description?.trim() || null } });
+      const saved = await save.mutateAsync({ id: plan?.id, body: {
+        ...form, name, category: isProjectPlan ? form.category : null, description: form.description?.trim() || null,
+      } });
       toast.success(plan ? 'Plan updated' : 'Plan created');
       onSaved?.(saved);
       onClose();
@@ -48,13 +59,18 @@ export default function GlobalPlanForm({ plan, defaults, onClose, onSaved }: {
     }
   };
 
+  const [who, setWho] = useState('');
+  // Every word typed must appear in the name, in any order ("jo sm" finds "John Smith").
+  const words = who.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (o?.people ?? []).filter(p => words.every(w => p.name.toLowerCase().includes(w)));
+
   const toggleMember = (id: string) =>
     set({ member_ids: form.member_ids.includes(id) ? form.member_ids.filter(m => m !== id) : [...form.member_ids, id] });
 
   return <DraftingModal title={plan ? `Edit plan ${plan.plan_code}` : 'New plan'}
     subtitle="A list of tasks with dates and people. Link it to a project, design book, enquiry or initiative, or keep it standalone."
     saving={save.isPending} submitLabel={plan ? 'Save plan' : 'Create plan'} onClose={onClose} onSubmit={submit}>
-    <label className={`sm:col-span-2 ${fieldLabel}`}>Plan name<input required autoFocus value={form.name} onChange={e => set({ name: e.target.value })} placeholder="e.g. Site visit preparation" className={fieldInput} /></label>
+    {showName && <label className={`sm:col-span-2 ${fieldLabel}`}>Plan name<input required autoFocus value={form.name} onChange={e => set({ name: e.target.value })} placeholder="e.g. Site visit preparation" className={fieldInput} /></label>}
 
     <label className={fieldLabel}>Linked to<select value={kind} onChange={e => changeKind(e.target.value as LinkKind)} className={fieldInput}>
       <option value="none">Nothing (standalone)</option>
@@ -67,6 +83,14 @@ export default function GlobalPlanForm({ plan, defaults, onClose, onSaved }: {
       <option value="">{options.isLoading ? 'Loading…' : 'Select project'}</option>
       {o?.projects.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
     </select></label>}
+    {isProjectPlan && <label className={fieldLabel}>Kind of plan<select required autoFocus={!showName} aria-label="Kind of plan" value={form.category ?? ''}
+      onChange={e => set({ category: (e.target.value || null) as PlanCategory | null })} className={fieldInput}>
+      <option value="">Choose…</option>
+      {PLAN_CATEGORIES.map(c => <option key={c} value={c}>{PLAN_CATEGORY_LABELS[c]}</option>)}
+    </select>
+      {!ownTitle && <span className="block mt-1 text-[11px] font-normal text-stone-400">The plan is named by its kind and listed under it on the project's Plans tab.</span>}
+    </label>}
+    {isProjectPlan && <div className="hidden sm:block" />}
     {kind === 'design_book' && <label className={fieldLabel}>Design book<select value={form.design_book_id ?? ''} onChange={e => set({ design_book_id: e.target.value || null, project_id: null })} className={fieldInput}>
       <option value="">{options.isLoading ? 'Loading…' : 'Select design book'}</option>
       {o?.design_books.map(b => <option key={b.id} value={b.id}>{b.code} · {b.title}</option>)}
@@ -101,10 +125,27 @@ export default function GlobalPlanForm({ plan, defaults, onClose, onSaved }: {
 
     <fieldset className="sm:col-span-2">
       <legend className="text-xs font-bold text-stone-600 mb-1">Share with (they can see and edit it)</legend>
+      {form.member_ids.length > 0 && <div aria-label="Shared with" className="flex flex-wrap gap-1.5 mb-1.5">
+        {form.member_ids.map(id => {
+          const name = o?.people.find(p => p.id === id)?.name ?? 'Someone';
+          return <span key={id} className="inline-flex items-center gap-1 rounded-full bg-blue-50 text-blue-800 px-2 py-0.5 text-xs font-semibold">
+            {name}<button type="button" aria-label={`Stop sharing with ${name}`} onClick={() => toggleMember(id)} className="hover:text-rose-700"><X className="w-3 h-3" /></button>
+          </span>;
+        })}
+      </div>}
+      <div className="relative mb-1.5">
+        <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400" />
+        <input type="search" aria-label="Find a person to share with" placeholder="Type a name to find someone…" value={who}
+          onChange={e => setWho(e.target.value)}
+          // Enter picks the only match (or the first) instead of submitting the plan.
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (matches[0]) { toggleMember(matches[0].id); setWho(''); } } }}
+          className={`${fieldInput} !mt-0 pl-8`} />
+      </div>
       <div className="max-h-36 overflow-y-auto border border-stone-200 rounded-lg p-2 grid grid-cols-1 sm:grid-cols-2 gap-1">
-        {o?.people.map(p => <label key={p.id} className="flex items-center gap-2 text-sm">
+        {matches.map(p => <label key={p.id} className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={form.member_ids.includes(p.id)} onChange={() => toggleMember(p.id)} /> {p.name}
         </label>)}
+        {o && !matches.length && <p className="text-xs text-stone-400 sm:col-span-2">No one matches "{who}".</p>}
       </div>
     </fieldset>
     <label className={`sm:col-span-2 ${fieldLabel}`}>Description<textarea value={form.description ?? ''} onChange={e => set({ description: e.target.value })} rows={3} className={fieldInput} /></label>
