@@ -11,6 +11,7 @@ export const SYSTEM_MENUS = [
   { key: 'business-development', label: 'Business Development' },
   { key: 'procurement', label: 'Procurement' },
   { key: 'engineering', label: 'Engineering' },
+  { key: 'people', label: 'People & HR' },
   { key: 'management', label: 'Management' },
   { key: 'logistics', label: 'Logistics' },
   { key: 'factory', label: 'Factory' },

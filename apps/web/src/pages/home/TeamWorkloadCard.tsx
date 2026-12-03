@@ -55,7 +55,7 @@ export default function TeamWorkloadCard() {
         <h2 className="text-sm font-bold text-stone-800 flex items-center gap-1.5"><UsersRound className="w-4 h-4 text-blue-600" /> {title} workload</h2>
         <p className="text-[11px] text-stone-500 mt-0.5">{sub} · {data.people.length} {data.people.length === 1 ? 'person' : 'people'} · booked against available hours</p>
       </div>
-      {canOpenResources && <Link to="/resources" className="text-xs font-semibold text-blue-600 inline-flex items-center gap-1 hover:underline">Resources <ArrowRight className="w-3.5 h-3.5" /></Link>}
+      {canOpenResources && <Link to="/resources" className="text-xs font-semibold text-blue-600 inline-flex items-center gap-1 hover:underline">Workload <ArrowRight className="w-3.5 h-3.5" /></Link>}
     </div>
 
     <div role="tablist" aria-label="Week" className="mt-3 grid grid-cols-4 gap-2">

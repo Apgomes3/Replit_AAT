@@ -220,7 +220,7 @@ function DepartmentCard({ d, onEdit }: { d: Department & { depth: number }; onEd
             <span className="text-slate-500">· {plural(t.members, 'member', 'members')}{t.manager_name ? ` · ${t.manager_name}` : ''}{t.active ? '' : ' · inactive'}</span>
           </li>)}
         </ul>
-        : <p className="mt-1 text-xs text-slate-400">No teams. Teams are created in <Link to="/resources" className="text-blue-700 hover:underline">Teams &amp; Workload</Link>.</p>}
+        : <p className="mt-1 text-xs text-slate-400">No teams. Teams are created in <Link to="/hr?tab=teams" className="text-blue-700 hover:underline">People &amp; Teams</Link>.</p>}
     </div>
   </li>;
 }

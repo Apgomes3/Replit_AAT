@@ -116,6 +116,52 @@ export function overloadedDays(days: DayLoad[], task: TaskSpan, replacing?: Task
     .map(({ date, capacity, total }) => ({ date, capacity, total }));
 }
 
+export type Backlog = {
+  /** Estimated hours still to do on work that is not booked in the coming weeks. */
+  hours: number;
+  /** Open tasks with no dates, and their remaining hours. */
+  undated: { count: number; hours: number };
+  /** Open tasks whose due date has passed: their hours sat on past days, so they are still to find room for. */
+  overdue: { count: number; hours: number };
+  /** Plan tasks with no dates: they have no hours of their own, so they are counted, not estimated. */
+  plan_undated: number;
+  /** The backlog in weeks of this person's usual capacity, or null when they have none. */
+  weeks: number | null;
+};
+
+/**
+ * Work not framed into the week plan: own tasks with no dates, and open tasks past their due date.
+ * Each counts its hours still to do (planned hours less the progress made); an all-day task counts
+ * one usual working day. Dated tasks ahead are already booked in the weeks, so they are left out.
+ */
+export function backlogOf(items: WorkItem[], today: string, weeks: WorkloadWeek[] = []): Backlog {
+  weeks = weeks ?? [];
+  const days = weeks.flatMap(w => w.days ?? []).filter(d => d.capacity > 0);
+  const dayHours = days.length ? days.reduce((s, d) => s + d.capacity, 0) / days.length : 8;
+  const fullWeeks = weeks.filter(w => w.capacity > 0);
+  const weekHours = fullWeeks.length ? fullWeeks.reduce((s, w) => s + w.capacity, 0) / fullWeeks.length : 0;
+  const left = (i: WorkItem) => (i.all_day ? dayHours : i.planned_hours ?? 1) * (1 - Math.min(100, Math.max(0, i.progress_pct)) / 100);
+  const out: Backlog = { hours: 0, undated: { count: 0, hours: 0 }, overdue: { count: 0, hours: 0 }, plan_undated: 0, weeks: null };
+  for (const i of items) {
+    if (i.status === 'done') continue;
+    const undated = !i.start_date && !i.due_date;
+    // Its last booked day (due date, or start date alone) has passed.
+    const end = i.due_date ?? i.start_date;
+    const overdue = !!end && end < today;
+    if (i.kind === 'plan') { if (undated) out.plan_undated += 1; continue; }
+    const bucket = undated ? out.undated : overdue ? out.overdue : null;
+    if (!bucket) continue;
+    bucket.count += 1;
+    bucket.hours += left(i);
+  }
+  const round = (h: number) => Math.round(h * 10) / 10;
+  out.undated.hours = round(out.undated.hours);
+  out.overdue.hours = round(out.overdue.hours);
+  out.hours = round(out.undated.hours + out.overdue.hours);
+  out.weeks = weekHours ? Math.round((out.hours / weekHours) * 10) / 10 : null;
+  return out;
+}
+
 type LinkOption = { id: string; code: string; name: string };
 export type LinkOptions = { projects: LinkOption[]; initiatives: LinkOption[]; enquiries: LinkOption[]; design_books: LinkOption[] };
 

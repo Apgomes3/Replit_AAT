@@ -6,8 +6,8 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronDown, Inbox, Search } from 'lucide-react';
 import PageHeader from '../../components/ui/PageHeader';
 import { addDays, todayIso } from '../drafting/taskTiming';
-import { assignedOutItems, BUCKET_LABELS, groupWork, toWorkItems, useAssignees, useMyWork, WorkItem } from './myWorkApi';
-import { mondayOf, QuickAdd, WeekStrip, WorkRow } from './MyWorkPlanner';
+import { assignedOutItems, backlogOf, BUCKET_LABELS, groupWork, toWorkItems, useAssignees, useMyWork, WorkItem } from './myWorkApi';
+import { BacklogTile, mondayOf, QuickAdd, WeekStrip, WorkRow } from './MyWorkPlanner';
 
 type Tab = 'mine' | 'given';
 const LINKS = ['project', 'initiative', 'enquiry', 'design_book'] as const;
@@ -60,7 +60,8 @@ export default function TodoPage() {
       subtitle="Your tasks that are not in a plan: the ones you add yourself and the ones given to you. Each takes 1 h unless you change it, and books your week." />
     <div className="p-6 max-w-6xl mx-auto space-y-4">
       <WeekStrip weeks={work.data?.weeks ?? []} loading={work.isLoading} from={from} today={today}
-        onShift={d => setFrom(addDays(from, d * 7))} onToday={() => setFrom(mondayOf(today))} />
+        onShift={d => setFrom(addDays(from, d * 7))} onToday={() => setFrom(mondayOf(today))}
+        backlog={work.data && <BacklogTile backlog={backlogOf(toWorkItems(work.data), today, work.data.weeks)} />} />
 
       <div className="flex flex-wrap items-center gap-2">
         {manages && <div className="flex gap-2" role="tablist" aria-label="Whose tasks">

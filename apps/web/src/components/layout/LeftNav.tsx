@@ -54,8 +54,11 @@ const AREAS: NavArea[] = [
     { id: 'specifications', to: ROUTES.specifications, icon: BookOpen, label: 'Specifications', moduleKey: 'knowledge' },
     { id: 'design-rules', to: ROUTES.designRules, icon: Ruler, label: 'Design Rules', moduleKey: 'knowledge' },
   ] },
+  { id: 'people', label: 'People & HR', items: [
+    { id: 'people-hr', to: ROUTES.peopleHr, icon: Users, label: 'People & Teams', moduleKey: 'resources' },
+  ] },
   { id: 'management', label: 'Management', items: [
-    { id: 'resources', to: ROUTES.resources, icon: Gauge, label: 'Teams & Workload', moduleKey: 'resources' },
+    { id: 'resources', to: ROUTES.resources, icon: Gauge, label: 'Workload', moduleKey: 'resources' },
     { id: 'initiatives', to: '/initiatives', icon: Lightbulb, label: 'Initiatives', moduleKey: 'initiatives' },
     { id: 'graph', to: ROUTES.graph, icon: Network, label: 'Relationship Graph', moduleKey: 'graph' },
   ] },

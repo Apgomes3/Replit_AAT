@@ -37,6 +37,8 @@ export const ROUTES = {
   enquiries: '/enquiries',
   drafting: '/drafting',
   resources: '/resources',
+  /** People & HR: people, teams, calendars and leave (same module access as Workload). */
+  peopleHr: '/hr',
   documents: '/documents',
   materials: '/knowledge/materials',
   specifications: '/knowledge/specifications',
@@ -93,7 +95,7 @@ export function moduleForPath(path: string): ModuleKey | null {
   if (path.startsWith('/knowledge')) return 'knowledge';
   if (path.startsWith('/graph')) return 'graph';
   if (path.startsWith(ROUTES.drafting)) return 'drafting';
-  if (path.startsWith(ROUTES.resources)) return 'resources';
+  if (path.startsWith(ROUTES.resources) || path === ROUTES.peopleHr || path.startsWith(`${ROUTES.peopleHr}/`)) return 'resources';
   return null;
 }
 

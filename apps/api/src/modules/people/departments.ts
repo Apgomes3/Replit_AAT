@@ -9,7 +9,7 @@ import { getWorkload } from '../planning/repository';
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
 /** Menu areas a department can open by default (the ids of the left menu's areas). */
-export const NAV_AREAS = ['business-development', 'procurement', 'engineering', 'management', 'logistics', 'factory'] as const;
+export const NAV_AREAS = ['business-development', 'procurement', 'engineering', 'people', 'management', 'logistics', 'factory'] as const;
 export const COLOURS = ['slate', 'blue', 'sky', 'indigo', 'violet', 'emerald', 'amber', 'orange', 'rose', 'teal'] as const;
 /** The Drafting screen finds its teams by this department's name, so it cannot be renamed. */
 export const DRAFTING_KEY = 'drafting';

@@ -1,5 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { bucketOf, describeCommitment, DayLoad, groupWork, overloadedDays, toWorkItems } from './myWorkApi';
+import { backlogOf, bucketOf, describeCommitment, DayLoad, groupWork, overloadedDays, toWorkItems } from './myWorkApi';
+
+describe('backlogOf', () => {
+  const today = '2026-12-09';
+  // Two 40 h weeks of 8 h days (only the days with hours matter for the day length).
+  const weeks = [0, 1].map(n => ({
+    week_start: n ? '2026-12-14' : '2026-12-07', capacity: 40, booked: 0, leave: 0, tasks: [],
+    days: [0, 1, 2, 3, 4].map(d => ({ date: `2026-12-${String(7 + n * 7 + d).padStart(2, '0')}`, capacity: 8, booked: 0, leave: 0 })),
+  }));
+  const t = (id: string, over: Record<string, unknown>) => ({
+    id, title: id, notes: null, status: 'not_started', progress_pct: 0, start_date: null, due_date: null, planned_hours: 1, project: null, ...over,
+  });
+
+  it('adds up undated and overdue tasks, less progress made, and leaves planned and done work out', () => {
+    const items = toWorkItems({
+      tasks: [
+        t('undated', { planned_hours: 6 }),
+        t('half done', { planned_hours: 4, progress_pct: 50 }),
+        t('all day', { all_day: true, planned_hours: null }),
+        t('overdue', { due_date: '2026-12-01', planned_hours: 3 }),
+        t('start only, passed', { start_date: '2026-12-08' }),
+        t('planned ahead', { due_date: '2026-12-11', planned_hours: 10 }),
+        t('done', { status: 'done', planned_hours: 9 }),
+      ] as any,
+      plan_tasks: [{ id: 'p', title: 'p', status: 'in_progress', progress_pct: 0, is_milestone: false, allocation_pct: 100, start_date: null, due_date: null, plan: { id: 'x', code: 'X', name: 'X' }, project: null }],
+    });
+    const b = backlogOf(items, today, weeks);
+    expect(b.undated).toEqual({ count: 3, hours: 16 }); // 6 + 2 + one 8 h day
+    expect(b.overdue).toEqual({ count: 2, hours: 4 });
+    expect(b.hours).toBe(20);
+    expect(b.weeks).toBe(0.5);
+    expect(b.plan_undated).toBe(1);
+  });
+
+  it('is empty with nothing open, and has no weeks without capacity', () => {
+    expect(backlogOf([], today, [])).toMatchObject({ hours: 0, weeks: null });
+  });
+});
 
 describe('overloadedDays', () => {
   // Mon–Wed 8 h days; Mon already has 7.5 h booked, Tue 2 h, Wed is all leave.

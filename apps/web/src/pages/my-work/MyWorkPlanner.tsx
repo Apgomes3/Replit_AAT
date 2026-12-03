@@ -1,4 +1,4 @@
-import { FormEvent, useId, useMemo, useState } from 'react';
+import { FormEvent, ReactNode, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, Diamond, Inbox, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -6,11 +6,11 @@ import { apiErrorMessage } from '../drafting/draftingApi';
 import { addDays, todayIso } from '../drafting/taskTiming';
 import type { WorkloadWeek } from '../drafting/planningApi';
 import {
-  assignedOutItems, BUCKET_LABELS, Commitment, CommitmentKind, CommitmentPayload, describeCommitment, groupWork, toWorkItems, useAssignees, useDeleteCommitment,
+  assignedOutItems, backlogOf, BUCKET_LABELS, Commitment, CommitmentKind, CommitmentPayload, describeCommitment, groupWork, toWorkItems, useAssignees, useDeleteCommitment,
   useDeletePersonalTask, useLinkOptions, useMyProjects, useMyWork, useSaveCommitment, useSavePersonalTask, useUpdatePlanTask, WEEKDAY_SHORT,
   WorkItem,
 } from './myWorkApi';
-import type { TaskPerson, TaskSpan } from './myWorkApi';
+import type { Backlog, TaskPerson, TaskSpan } from './myWorkApi';
 import { useAuthStore } from '../../store/authStore';
 import GoogleCalendarCard from './GoogleCalendarCard';
 import { MonthCalendar, WeekCalendar } from './MyWorkCalendar';
@@ -58,7 +58,8 @@ export default function MyWorkPlanner() {
     </div>
 
     <WeekStrip weeks={work.data?.weeks ?? []} loading={work.isLoading} from={from} today={today}
-      onShift={d => setFrom(addDays(from, d * 7))} onToday={() => setFrom(mondayOf(today))} />
+      onShift={d => setFrom(addDays(from, d * 7))} onToday={() => setFrom(mondayOf(today))}
+      backlog={work.data && <BacklogTile backlog={backlogOf(items, today, work.data.weeks)} linkTo="/todo" />} />
 
     {view !== 'list' ? <div className="mt-4 space-y-5">
       <div className="bg-white rounded-2xl border border-stone-200/70 shadow-sm">
@@ -140,13 +141,42 @@ function FoldedSection({ label, items, open, onToggle, today }: { label: string;
   </div>;
 }
 
-export function WeekStrip({ weeks, loading, from, today, onShift, onToday }: {
+const hrs = (h: number) => `${Math.round(h * 10) / 10} h`;
+
+/** Work not yet framed into the weeks: undated and overdue tasks, as estimated hours and weeks of work. */
+export function BacklogTile({ backlog, linkTo }: { backlog: Backlog; linkTo?: string }) {
+  const { hours, undated, overdue, plan_undated, weeks } = backlog;
+  const parts = [
+    undated.count ? `${undated.count} with no date (${hrs(undated.hours)})` : '',
+    overdue.count ? `${overdue.count} overdue (${hrs(overdue.hours)} left)` : '',
+    plan_undated ? `${plan_undated} plan task${plan_undated === 1 ? '' : 's'} with no dates (not estimated)` : '',
+  ].filter(Boolean);
+  const tone = overdue.count ? 'text-rose-700' : 'text-stone-500';
+  const body = <>
+    <div className="text-[10px] font-bold uppercase tracking-[.1em] text-stone-500">Backlog</div>
+    <div className="text-sm font-bold text-stone-800 tabular-nums">{hrs(hours)}
+      {weeks !== null && hours > 0 && <span className="font-normal text-stone-500"> · ≈ {weeks < 0.1 ? '<0.1' : weeks} wk</span>}</div>
+    <div className={`text-[11px] truncate ${tone}`}>
+      {parts.length ? [undated.count && `${undated.count} undated`, overdue.count && `${overdue.count} overdue`, plan_undated && `${plan_undated} plan`].filter(Boolean).join(' · ') : 'Nothing waiting for a date'}
+    </div>
+  </>;
+  const title = parts.length
+    ? `Not in the weeks yet: ${parts.join('; ')}. Hours are what is left after progress; give them dates to plan them.`
+    : 'Every open task has a date in the plan.';
+  const cls = 'block rounded-xl border border-dashed border-stone-300 bg-stone-50/60 px-3 py-2';
+  return linkTo ? <Link to={linkTo} title={title} aria-label={`Backlog ${hrs(hours)}. ${title}`} className={`${cls} hover:border-blue-600/50`}>{body}</Link>
+    : <div title={title} aria-label={`Backlog ${hrs(hours)}. ${title}`} className={cls}>{body}</div>;
+}
+
+export function WeekStrip({ weeks, loading, from, today, onShift, onToday, backlog }: {
   weeks: WorkloadWeek[]; loading: boolean; from: string; today: string; onShift: (d: number) => void; onToday: () => void;
+  /** Shown as a fifth tile after the weeks. */
+  backlog?: ReactNode;
 }) {
   const thisMonday = mondayOf(today);
   return <div className="flex items-stretch gap-2">
     <button aria-label="Earlier weeks" onClick={() => onShift(-1)} className="px-2 rounded-xl border border-stone-200 bg-white text-stone-500 hover:text-blue-600"><ChevronLeft className="w-4 h-4" /></button>
-    <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-2">
+    <div className={`flex-1 grid grid-cols-2 ${backlog ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-2`}>
       {loading ? [0, 1, 2, 3].map(i => <div key={i} className="h-16 skeleton rounded-xl" />)
         : weeks.map(w => {
             const pct = w.capacity ? w.booked / w.capacity : w.booked ? 2 : 0;
@@ -158,6 +188,7 @@ export function WeekStrip({ weeks, loading, from, today, onShift, onToday }: {
               <div className="mt-1 h-1.5 rounded-full bg-stone-100 overflow-hidden"><div className={`h-full ${tone}`} style={{ width: `${Math.min(100, Math.round(pct * 100))}%` }} /></div>
             </div>;
           })}
+      {!loading && backlog}
     </div>
     <div className="flex flex-col gap-1">
       <button aria-label="Later weeks" onClick={() => onShift(1)} className="flex-1 px-2 rounded-xl border border-stone-200 bg-white text-stone-500 hover:text-blue-600"><ChevronRight className="w-4 h-4" /></button>

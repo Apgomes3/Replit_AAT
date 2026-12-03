@@ -83,6 +83,7 @@ import PlanBoard from './pages/drafting/PlanBoard';
 import MyPlansPage from './pages/plans/MyPlansPage';
 import TodoPage from './pages/my-work/TodoPage';
 import ResourcesPage from './pages/resources/ResourcesPage';
+import PeopleHrPage from './pages/resources/PeopleHrPage';
 import { LEGACY_ROUTE_REDIRECTS } from './lib/navigation';
 import { isEditorRole } from './lib/roles';
 
@@ -216,6 +217,7 @@ const router = createBrowserRouter(createRoutesFromElements(
             <Route path="drafting" element={<ModuleGuard moduleKey="drafting"><DraftingSetup /></ModuleGuard>} />
             <Route path="drafting/plans/:id" element={<ModuleGuard moduleKey="drafting"><PlanBoard /></ModuleGuard>} />
             <Route path="resources" element={<ModuleGuard moduleKey="resources"><ResourcesPage /></ModuleGuard>} />
+            <Route path="hr" element={<ModuleGuard moduleKey="resources"><PeopleHrPage /></ModuleGuard>} />
           </Route>
   </Route>
 ));

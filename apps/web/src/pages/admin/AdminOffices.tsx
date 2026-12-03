@@ -144,7 +144,7 @@ export default function AdminOffices() {
     <div className="flex-1 overflow-auto px-4 py-4">
       <p className="mb-4 max-w-3xl text-xs text-slate-500">
         Give people an office on the <Link to="/admin/users" className="text-blue-700 hover:underline">Users</Link> page (or with Export and Update reporting there).
-        Their working calendar is set from the office; you can still change a person's calendar in Resources.
+        Their working calendar is set from the office; you can still change a person's calendar in People &amp; HR.
       </p>
       {isLoading && <p className="py-6 text-sm text-slate-500">Loading…</p>}
       {isError && <p role="alert" className="py-6 text-sm text-rose-700">Offices could not be loaded.</p>}
