@@ -121,7 +121,7 @@ export type Backlog = {
   hours: number;
   /** Open tasks with no dates, and their remaining hours. */
   undated: { count: number; hours: number };
-  /** Open tasks whose due date has passed: their hours sat on past days, so they are still to find room for. */
+  /** Open tasks (own and plan) whose due date has passed: their hours sat on past days, so they are still to find room for. */
   overdue: { count: number; hours: number };
   /** Plan tasks with no dates: they have no hours of their own, so they are counted, not estimated. */
   plan_undated: number;
@@ -129,18 +129,38 @@ export type Backlog = {
   weeks: number | null;
 };
 
+const weekdayOf = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay();
+
+/** Working days from start to end (inclusive), on the given weekdays; capped at about two years. */
+function workingDaysBetween(start: string, end: string, workdays: Set<number>): number {
+  let n = 0;
+  for (let d = start, i = 0; d <= end && i < 750; d = addDays(d, 1), i++) if (workdays.has(weekdayOf(d))) n += 1;
+  return n;
+}
+
 /**
- * Work not framed into the week plan: own tasks with no dates, and open tasks past their due date.
- * Each counts its hours still to do (planned hours less the progress made); an all-day task counts
- * one usual working day. Dated tasks ahead are already booked in the weeks, so they are left out.
+ * Work not framed into the week plan: tasks with no dates, and open tasks past their due date.
+ * Own tasks count their hours still to do (planned hours less the progress made); an all-day task
+ * counts one usual working day. An overdue plan task counts what it booked: each working day of its
+ * dates at its allocation, less the progress made. Plan tasks with no dates have no hours, so they are
+ * counted, not estimated. Dated tasks ahead are already booked in the weeks, so they are left out.
  */
 export function backlogOf(items: WorkItem[], today: string, weeks: WorkloadWeek[] = []): Backlog {
   weeks = weeks ?? [];
   const days = weeks.flatMap(w => w.days ?? []).filter(d => d.capacity > 0);
   const dayHours = days.length ? days.reduce((s, d) => s + d.capacity, 0) / days.length : 8;
+  // The weekdays this person works, from the weeks shown (Monday to Friday when there are none).
+  const workdays = new Set(days.length ? days.map(d => weekdayOf(d.date)) : [1, 2, 3, 4, 5]);
   const fullWeeks = weeks.filter(w => w.capacity > 0);
   const weekHours = fullWeeks.length ? fullWeeks.reduce((s, w) => s + w.capacity, 0) / fullWeeks.length : 0;
-  const left = (i: WorkItem) => (i.all_day ? dayHours : i.planned_hours ?? 1) * (1 - Math.min(100, Math.max(0, i.progress_pct)) / 100);
+  const share = (i: WorkItem) => 1 - Math.min(100, Math.max(0, i.progress_pct)) / 100;
+  const left = (i: WorkItem) => {
+    if (i.kind === 'plan') {
+      const start = i.start_date ?? i.due_date!, end = i.due_date ?? i.start_date!;
+      return workingDaysBetween(start, end, workdays) * dayHours * ((i.allocation_pct ?? 100) / 100) * share(i);
+    }
+    return (i.all_day ? dayHours : i.planned_hours ?? 1) * share(i);
+  };
   const out: Backlog = { hours: 0, undated: { count: 0, hours: 0 }, overdue: { count: 0, hours: 0 }, plan_undated: 0, weeks: null };
   for (const i of items) {
     if (i.status === 'done') continue;
@@ -148,7 +168,7 @@ export function backlogOf(items: WorkItem[], today: string, weeks: WorkloadWeek[
     // Its last booked day (due date, or start date alone) has passed.
     const end = i.due_date ?? i.start_date;
     const overdue = !!end && end < today;
-    if (i.kind === 'plan') { if (undated) out.plan_undated += 1; continue; }
+    if (i.kind === 'plan' && undated) { out.plan_undated += 1; continue; }
     const bucket = undated ? out.undated : overdue ? out.overdue : null;
     if (!bucket) continue;
     bucket.count += 1;
@@ -225,6 +245,8 @@ export type WorkItem = {
   start_date: string | null; due_date: string | null; is_milestone: boolean; project: ProjectRef; initiative: ProjectRef;
   enquiry: ProjectRef; design_book: ProjectRef;
   plan: MyPlanTask['plan'] | null; planned_hours: number | null; notes: string | null;
+  /** Plan tasks only: the share of each working day it books for me (1-100). */
+  allocation_pct?: number;
   /** Own tasks only: time of day (HH:MM) it starts on its first day. */
   start_time?: string | null;
   /** Own tasks only: takes the whole working day on each day it covers. */
@@ -247,7 +269,7 @@ export const toWorkItems = (w: Partial<Pick<MyWork, 'plan_tasks' | 'tasks'>>): W
   ...(w.plan_tasks ?? []).map(t => ({
     key: `plan:${t.id}`, kind: 'plan' as const, id: t.id, title: t.title, status: t.status, progress_pct: t.progress_pct,
     start_date: t.start_date, due_date: t.due_date, is_milestone: t.is_milestone, project: t.project, initiative: null, enquiry: null, design_book: null, plan: t.plan,
-    planned_hours: null, notes: null,
+    planned_hours: null, notes: null, allocation_pct: t.allocation_pct,
   })),
   ...(w.tasks ?? []).map(t => ({
     key: `task:${t.id}`, kind: 'task' as const, id: t.id, title: t.title, status: t.status, progress_pct: t.progress_pct,

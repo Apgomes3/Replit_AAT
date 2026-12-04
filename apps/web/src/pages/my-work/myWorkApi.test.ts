@@ -11,6 +11,10 @@ describe('backlogOf', () => {
   const t = (id: string, over: Record<string, unknown>) => ({
     id, title: id, notes: null, status: 'not_started', progress_pct: 0, start_date: null, due_date: null, planned_hours: 1, project: null, ...over,
   });
+  const p = (id: string, over: Record<string, unknown>) => ({
+    id, title: id, status: 'in_progress', progress_pct: 0, is_milestone: false, allocation_pct: 100, start_date: null, due_date: null,
+    plan: { id: 'x', code: 'X', name: 'X' }, project: null, ...over,
+  }) as any;
 
   it('adds up undated and overdue tasks, less progress made, and leaves planned and done work out', () => {
     const items = toWorkItems({
@@ -23,7 +27,7 @@ describe('backlogOf', () => {
         t('planned ahead', { due_date: '2026-12-11', planned_hours: 10 }),
         t('done', { status: 'done', planned_hours: 9 }),
       ] as any,
-      plan_tasks: [{ id: 'p', title: 'p', status: 'in_progress', progress_pct: 0, is_milestone: false, allocation_pct: 100, start_date: null, due_date: null, plan: { id: 'x', code: 'X', name: 'X' }, project: null }],
+      plan_tasks: [p('p', {})],
     });
     const b = backlogOf(items, today, weeks);
     expect(b.undated).toEqual({ count: 3, hours: 16 }); // 6 + 2 + one 8 h day
@@ -31,6 +35,23 @@ describe('backlogOf', () => {
     expect(b.hours).toBe(20);
     expect(b.weeks).toBe(0.5);
     expect(b.plan_undated).toBe(1);
+  });
+
+  it('counts overdue plan tasks as the working days they booked, at their allocation, less progress', () => {
+    const items = toWorkItems({
+      plan_tasks: [
+        // Fri 27 Nov to Tue 1 Dec: Fri, Mon, Tue are working days (the weekend is not) -> 3 x 8 h x 50 %.
+        p('half time, overdue', { start_date: '2026-11-27', due_date: '2026-12-01', allocation_pct: 50 }),
+        // One day, half done -> 8 h x 50 %.
+        p('due only, half done', { due_date: '2026-12-04', progress_pct: 50 }),
+        p('still running', { start_date: '2026-12-01', due_date: '2026-12-11' }),
+        p('done', { due_date: '2026-12-01', status: 'done' }),
+      ],
+    });
+    const b = backlogOf(items, today, weeks);
+    expect(b.overdue).toEqual({ count: 2, hours: 16 });
+    expect(b.plan_undated).toBe(0);
+    expect(b.hours).toBe(16);
   });
 
   it('is empty with nothing open, and has no weeks without capacity', () => {
